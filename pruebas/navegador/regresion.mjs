@@ -103,7 +103,7 @@ comprobar(await page.evaluate(() => ![...document.body.children].some((el) => el
 comprobar(await page.evaluate(() => document.activeElement?.classList.contains('olt-boton')), 'y el foco vuelve al botón');
 
 // --- El panel de usuarios
-if (await page.isHidden('#usuarios')) await page.click('#more-toggle');
+if (await page.isHidden('#usuarios')) await page.click('#cuenta-toggle');
 await page.click('#usuarios');
 await page.waitForFunction(() => /cuadrilla/.test(document.querySelector('#ficha')?.textContent ?? ''));
 comprobar(/prueba/.test(await texto('#ficha')), 'el panel de usuarios lista a los dos');

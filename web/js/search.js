@@ -18,9 +18,16 @@ export function setupSearch({ map, maplibregl, config, buscarEnRed = () => [] })
   let lastRequestAt = 0;
   let pending;
 
+  // En el teléfono el buscador es un botón de la barra: se despliega sobre ella mientras se
+  // escribe o hay resultados a la vista (la hoja de estilo usa la clase «abierto»).
+  const plegar = () => {
+    if (results.hidden && document.activeElement !== input) form.classList.remove('abierto');
+  };
+
   const closeResults = () => {
     results.hidden = true;
     results.replaceChildren();
+    plegar();
   };
 
   function goTo(lngLat, bounds) {
@@ -134,7 +141,12 @@ export function setupSearch({ map, maplibregl, config, buscarEnRed = () => [] })
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const query = input.value.trim();
-    if (!query) return closeResults();
+    if (!query) {
+      // La lupa sin nada escrito: lleva al campo (y, en el teléfono, lo despliega).
+      closeResults();
+      input.focus();
+      return;
+    }
 
     const coords = query.match(COORDS);
     if (coords) {
@@ -158,6 +170,8 @@ export function setupSearch({ map, maplibregl, config, buscarEnRed = () => [] })
     return searchAsPlace(query);
   });
 
+  input.addEventListener('focus', () => form.classList.add('abierto'));
+  input.addEventListener('blur', () => setTimeout(plegar, 0));
   input.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       closeResults();

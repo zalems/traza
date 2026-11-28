@@ -1,6 +1,7 @@
-// Las herramientas de carga: la barra (ver, elementos, cable), lo que pasa al
-// tocar el mapa en cada modo, la mira de los teléfonos, el dibujo y la edición
-// del trazado de los cables, y las acciones de la ficha. Une mapa, red y API.
+// Las herramientas de carga: su barra (ver, elementos, cable), que se muestra con
+// «Editar red»; lo que pasa al tocar el mapa en cada modo, la mira de los teléfonos,
+// el dibujo y la edición del trazado de los cables, y las acciones de la ficha.
+// Une mapa, red y API.
 
 import { api } from './api.js';
 import { ELEMENTOS, conArticulo, formatLargo } from './modelo.js';
@@ -13,6 +14,10 @@ import { setupOlt } from './olt.js';
 import { arbolDePuerto, coloresDeTramo, extremoEquipo, recorrido } from './fibras.js';
 
 const RED_KEY = 'ftth.red';
+// «Editar red» prendido o apagado, en este navegador ('0': las herramientas quedan guardadas).
+const EDITAR_KEY = 'ftth.editar';
+// Lo que tapan las barras de arriba (la principal y la de herramientas) al encuadrar algo.
+const ARRIBA = 110;
 // Quien administra puede mirar todas las redes juntas en un solo mapa (ahí no se carga nada nuevo).
 const TODAS = 'todas';
 const RED_TODAS = { id: TODAS, nombre: 'Todas las redes', todas: true };
@@ -33,6 +38,7 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
   const red = setupRed({ map, maplibregl, usuario });
   const barra = $('herramientas');
   const chip = $('red-chip');
+  const editarBoton = $('editar-toggle');
   const modoPanel = $('modo');
   const modoTexto = $('modo-texto');
   const modoBotones = $('modo-botones');
@@ -183,7 +189,7 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
         const lngs = coords.map((c) => c[0]);
         const lats = coords.map((c) => c[1]);
         map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], {
-          padding: { top: 80, bottom: 150, left: 90, right: 70 }, maxZoom: Math.max(map.getZoom(), 16), duration: 0,
+          padding: { top: ARRIBA, bottom: 150, left: 60, right: 70 }, maxZoom: Math.max(map.getZoom(), 16), duration: 0,
         });
       }
       red.seleccionar('cable', feature.id);
@@ -502,7 +508,7 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
         const lons = puntos.map((p) => p[0]);
         const lats = puntos.map((p) => p[1]);
         map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
-          { padding: 70, maxZoom: 18, duration: 0 });
+          { padding: { top: ARRIBA, bottom: 70, left: 70, right: 70 }, maxZoom: 18, duration: 0 });
         if (!senal.activa()) senal.alternar(true); // para verlos en rojo o en verde
       },
     },
@@ -521,17 +527,31 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
     if (!lista.length) return;
     const lngs = lista.map((p) => p[0]);
     const lats = lista.map((p) => p[1]);
-    const panel = $('ficha').getBoundingClientRect();
+    const hoja = $('ficha');
+    const panel = hoja.hidden ? null : hoja.getBoundingClientRect();
     const w = window.innerWidth;
     const alto = window.innerHeight;
     const padding = w < 900
-      ? { top: 80, bottom: Math.min(alto - 160, Math.max(40, alto - panel.top + 24)), left: 40, right: 40 }
-      : { top: 80, bottom: 70, left: 100, right: Math.min(w - 200, Math.max(40, w - panel.left + 40)) };
+      ? { top: ARRIBA, bottom: panel ? Math.min(alto - 160, Math.max(40, alto - panel.top + 24)) : 70, left: 40, right: 40 }
+      : { top: ARRIBA, bottom: 70, left: 60, right: panel ? Math.min(w - 200, Math.max(40, w - panel.left + 40)) : 60 };
     if (lista.length === 1) {
       map.easeTo({ center: lista[0], zoom: Math.max(map.getZoom(), 17), padding, duration: 400 });
       return;
     }
     map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding, maxZoom: 18, duration: 500 });
+  }
+
+  // Toda la red de un vistazo (el botón de la barra de arriba).
+  function verTodaLaRed() {
+    const puntos = [];
+    for (const e of red.state.elementos.values()) puntos.push(e.geometry.coordinates);
+    for (const c of red.state.cables.values()) puntos.push(...c.geometry.coordinates);
+    if (!puntos.length) {
+      if (!redActual) abrirRedes();
+      else toast(red.state.cargada ? 'Esta red todavía no tiene nada en el mapa' : 'La red todavía se está cargando');
+      return;
+    }
+    encuadrar(puntos);
   }
 
   // La ficha puede tapar lo que se tocó (en el teléfono sube desde abajo; en
@@ -542,7 +562,7 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
     const panel = root.getBoundingClientRect();
     const p = map.project(coords);
     if (window.innerWidth < 900) {
-      if (p.y < panel.top - 30 && p.y > 70) return;
+      if (p.y < panel.top - 30 && p.y > ARRIBA) return;
       map.easeTo({ center: coords, offset: [0, panel.top / 2 - window.innerHeight / 2], duration: 350 });
       return;
     }
@@ -621,11 +641,37 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
     grupo(registrar(botonHerramienta({ icono: 'cable', label: 'Cable', title: 'Dibujar un cable', onclick: () => setModo('cable') }), 'cable')),
   );
 
+  // El botón de la red, en la barra de arriba: dice en cuál se está y abre la lista.
   chip.innerHTML = svgIcono('red');
   const chipNombre = document.createElement('span');
   chipNombre.textContent = 'Red';
   chip.append(chipNombre);
+  chip.insertAdjacentHTML('beforeend', '<svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>');
   chip.addEventListener('click', abrirRedes);
+
+  // «Editar red»: muestra u oculta las herramientas de carga. Con ellas guardadas el mapa queda
+  // limpio para mirar; lo que se elige se recuerda en este navegador.
+  let editando = true;
+  try {
+    editando = localStorage.getItem(EDITAR_KEY) !== '0';
+  } catch {
+    editando = true;
+  }
+  function ponerEdicion(si, { recordar = true } = {}) {
+    editando = Boolean(si);
+    if (!editando && (modo === 'punto' || modo === 'cable')) setModo('ver');
+    barra.hidden = !editando;
+    editarBoton.setAttribute('aria-pressed', String(editando));
+    document.body.classList.toggle('editando', editando);
+    if (!recordar) return;
+    try {
+      localStorage.setItem(EDITAR_KEY, editando ? '1' : '0');
+    } catch {
+      // sin almacenamiento: dura lo que la página
+    }
+  }
+  editarBoton.hidden = false;
+  editarBoton.addEventListener('click', () => ponerEdicion(!editando));
 
   function pintarBarra() {
     for (const item of botonesModo) {
@@ -633,6 +679,7 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
       item.b.setAttribute('aria-pressed', String(activo));
     }
     barra.classList.toggle('sin-red', !redActual || !red.state.cargada || Boolean(redActual.todas));
+    chip.classList.toggle('sin-elegir', !redActual);
   }
   red.on('cargada', () => pintarBarra());
 
@@ -1237,7 +1284,8 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
           const actual = (clase === 'elemento' ? red.state.elementos : red.state.cables).get(feature.id) ?? feature;
           setModo('ver');
           if (clase === 'cable') {
-            map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding: 80, maxZoom: 18, duration: 0 });
+            map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+              { padding: { top: ARRIBA, bottom: 80, left: 80, right: 80 }, maxZoom: 18, duration: 0 });
           } else {
             map.jumpTo({ center: coords[0], zoom: Math.max(map.getZoom(), 18) });
           }
@@ -1247,9 +1295,13 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
     });
   }
 
+  ponerEdicion(editando, { recordar: false });
   pintarBarra();
   pista();
   iniciar();
 
-  return { red, ficha, carta, senal, olt, setModo, modo: () => modo, redActual: () => redActual, buscarEnRed, abrirUsuarios };
+  return {
+    red, ficha, carta, senal, olt, setModo, modo: () => modo, redActual: () => redActual, buscarEnRed, abrirUsuarios, verTodaLaRed,
+    editando: () => editando, ponerEdicion,
+  };
 }

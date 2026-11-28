@@ -1,7 +1,7 @@
 # Pruebas en navegador
 
 Prueban el visor de punta a punta en Chromium (escritorio, teléfono de 390 × 844
-y modo oscuro) contra una **instalación de prueba**, con un Wispro, un panel de
+y aspecto claro: al abrir, la página es oscura) contra una **instalación de prueba**, con un Wispro, un panel de
 la OLT y una OLT falsos. No son para la instalación en uso: crean redes, conectan
 esas integraciones falsas, cargan y quitan una OLT y escriben historia inventada.
 
@@ -23,6 +23,7 @@ pruebas/navegador/todas.sh                            # o una sola: node pruebas
 | Prueba | Qué mira |
 |---|---|
 | `humo.mjs` | Entrar, cargar la red y prender la señal; y que la red cargue aunque los servidores del mapa de fondo no contesten. |
+| `barra.mjs` | La barra de arriba y el aspecto de la página: que las dos barras entren en la pantalla (también a 360 px), que con mouse los botones sean bajos y con dedos se puedan tocar, «Editar red» (las herramientas se muestran o se guardan, y se recuerda), el menú de capas, el de la sesión con el aspecto oscuro o claro (que se recuerda y vale en la página de entrada), que un aviso no tape los menús ni la leyenda de la señal, que la ficha no tape los botones del mapa, «Ver toda la red» y el buscador (en el teléfono, la lupa que se despliega). |
 | `olt.mjs` | El tablero de la OLT: resumen y novedades, puertos PON, ONT (buscar, filtrar, la historia de una), cajas, los anillos de las cajas en el mapa y la ficha de la NAP. |
 | `olt-historia.mjs` | Las curvas, lo que cayó y volvió, un puerto que pierde potencia, «todas las redes», una red sin OLT y un usuario de una sola red. |
 | `regresion.mjs` | Lo de antes: prender y apagar la señal, la ficha de la NAP con Wispro, la carta con luz, la ficha del cliente, la carta del nodo con la placa de la OLT en su lugar (en columnas y en libre), el panel de usuarios. |

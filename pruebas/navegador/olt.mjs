@@ -1,12 +1,12 @@
 // El tablero de la OLT: resumen y novedades, puertos PON, ONT con su historia, cajas,
 // los anillos de las cajas en el mapa y las filas nuevas de la ficha de la NAP.
-//   node olt.mjs [movil] [oscuro]
+//   node olt.mjs [movil] [claro]
 import { abrir, comprobar, terminar, CAPTURAS } from './lib.mjs';
 
 const movil = process.argv.includes('movil');
-const oscuro = process.argv.includes('oscuro');
-const sufijo = `${movil ? '390' : '1280'}${oscuro ? '-oscuro' : ''}`;
-const { browser, page, errores } = await abrir(movil ? { ancho: 390, alto: 844, movil: true, oscuro, senal: true } : { oscuro, senal: true });
+const claro = process.argv.includes('claro');
+const sufijo = `${movil ? '390' : '1280'}${claro ? '-claro' : ''}`;
+const { browser, page, errores } = await abrir(movil ? { ancho: 390, alto: 844, movil: true, claro, senal: true } : { claro, senal: true });
 const foto = (nombre) => page.screenshot({ path: `${CAPTURAS}t29-${sufijo}-${nombre}.png` });
 const texto = (sel) => page.textContent(sel).then((t) => (t ?? '').replace(/\s+/g, ' ').trim());
 

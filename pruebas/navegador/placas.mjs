@@ -3,13 +3,13 @@
 // en cada puerto lo que se lee de él, saltar al tablero de la OLT y volver, lo que alimenta un
 // puerto marcado en el mapa, agregar una placa eligiendo la real (con una OLT leída directo: la
 // potencia estimada sale de lo que emite el puerto) y un puerto que se queda sin ONT en línea.
-//   node placas.mjs [movil] [oscuro]
+//   node placas.mjs [movil] [claro]
 import { abrir, comprobar, terminar, CAPTURAS } from './lib.mjs';
 
 const movil = process.argv.includes('movil');
-const oscuro = process.argv.includes('oscuro');
-const sufijo = `${movil ? '390' : '1280'}${oscuro ? '-oscuro' : ''}`;
-const opciones = movil ? { ancho: 390, alto: 844, movil: true, oscuro } : { oscuro, alto: 860 };
+const claro = process.argv.includes('claro');
+const sufijo = `${movil ? '390' : '1280'}${claro ? '-claro' : ''}`;
+const opciones = movil ? { ancho: 390, alto: 844, movil: true, claro } : { claro, alto: 860 };
 const CONTROL = 'http://127.0.0.1:18092/_control';
 const SERIES = ['HWTC00000065', 'HWTC00000066', 'HWTC00000067']; // las tres ONT del puerto 0/1/0 de la OLT de mentira
 

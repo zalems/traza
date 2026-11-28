@@ -2,11 +2,12 @@
 // empalme, hacia dónde va (flechas) y si hay tráfico (clientes con la ONT en línea,
 // según el panel de la OLT; y, si la placa del nodo está vinculada con la placa real,
 // según lo que se lee de cada puerto PON). Los cables sin luz muestran el sentido de
-// la red, del nodo hacia afuera. Se prende y se apaga con un botón del mapa; la carta y las
-// fichas usan los mismos datos (el estado de las ONT se pide una vez por minuto).
+// la red, del nodo hacia afuera. Se prende y se apaga con un botón de la barra de arriba; la
+// carta y las fichas usan los mismos datos (el estado de las ONT se pide una vez por minuto).
 // Con la señal prendida, cada NAP lleva un anillo del color de cómo reciben sus
-// clientes y, al acercar, la potencia promedio y las bocas libres. Debajo del botón
-// de la señal va el que abre el tablero de la OLT.
+// clientes y, al acercar, la potencia promedio y las bocas libres. Al lado del botón
+// de la señal va el que abre el tablero de la OLT; la leyenda, con sus cuentas, queda
+// sobre el mapa, arriba a la izquierda.
 
 import { api } from './api.js';
 import * as F from './fibras.js';
@@ -132,26 +133,30 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
 
   // ----------------------------------------------------------- el botón
 
-  const boton = h('button.senal-boton', {
+  // Los dos botones van en la barra de arriba (#barra-vistas); la leyenda, sobre el mapa.
+  const boton = h('button.bt.senal-boton', {
     type: 'button',
     'aria-pressed': String(activa),
     'aria-label': 'Señal de la red: fibras con luz, sentido y tráfico',
     title: 'Señal: qué fibras tienen luz, hacia dónde va y si hay tráfico',
   });
-  boton.innerHTML = ICONO_BOTON;
+  boton.innerHTML = ICONO_BOTON; // dibujo fijo del propio código
+  boton.append(h('span', { text: 'Señal' }));
   // Sin aria-live: se rehace con cada cambio de la red y no tiene que anunciarse cada vez.
   const leyenda = h('div.senal-leyenda', { hidden: !activa });
-  const botonOlt = h('button.senal-boton.olt-boton', {
+  const botonOlt = h('button.bt.senal-boton.olt-boton', {
     type: 'button',
-    'aria-label': 'Tablero de la OLT: puertos PON, ONT, caídas y cajas',
+    'aria-label': 'OLT: el tablero con los puertos PON, las ONT, las caídas y las cajas',
     title: 'OLT: puertos PON, ONT, caídas y cajas',
     hidden: !abrirOlt,
   });
   botonOlt.innerHTML = ICONO_OLT;
+  botonOlt.append(h('span', { text: 'OLT' }));
   botonOlt.addEventListener('click', () => abrirOlt?.());
-  const contenedor = h('div.maplibregl-ctrl.senal-ctrl', {}, h('div.maplibregl-ctrl-group', {}, boton, botonOlt), leyenda);
   boton.addEventListener('click', () => alternar(!activa));
-  map.addControl({ onAdd: () => contenedor, onRemove: () => contenedor.remove() }, 'top-right');
+  document.getElementById('barra-vistas')?.append(boton, botonOlt);
+  const contenedor = h('div.maplibregl-ctrl.senal-ctrl', {}, leyenda);
+  map.addControl({ onAdd: () => contenedor, onRemove: () => contenedor.remove() }, 'top-left');
 
   // ------------------------------------------------------------ capas
 
@@ -220,11 +225,11 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
       filter: ['!=', ['get', 'nivel'], 'ninguno'],
       layout: { visibility: activa ? 'visible' : 'none' },
       paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 4.5, 15, 13, 18, 20, 21, 26],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 4, 15, 11.5, 18, 17.5, 21, 23],
         'circle-color': color,
         'circle-opacity': 0.2,
         'circle-stroke-color': color,
-        'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 1.6, 15, 3, 18, 3.6],
+        'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 1.4, 15, 2.6, 18, 3.2],
       },
     }, map.getLayer(DEBAJO_DE_CAJAS) ? DEBAJO_DE_CAJAS : undefined);
     map.addLayer({
@@ -239,7 +244,7 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
         'text-font': ['Noto Sans Medium'],
         'text-size': 11,
         'text-anchor': 'top',
-        'text-offset': [0, 2.95], // debajo del nombre de la caja
+        'text-offset': [0, 2.6], // debajo del nombre de la caja
         'text-optional': true,
       },
       paint: {
