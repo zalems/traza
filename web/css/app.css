@@ -341,7 +341,18 @@ svg {
   flex: none;
 }
 
-.bt:hover {
+/* «Mouse encima» (:hover) solo vale donde hay mouse: en una pantalla táctil lo tocado quedaba
+   con ese fondo hasta tocar otra cosa (un botón recién apagado parecía prendido). Por eso
+   cada regla de :hover va dentro de `@media (hover: hover)` y tiene al lado la misma con
+   :active, que marca lo que se aprieta mientras se lo aprieta, con mouse o con el dedo. */
+@media (hover: hover) {
+  .bt:hover {
+    border-color: var(--line-fuerte);
+    background: var(--paper-dim);
+  }
+}
+
+.bt:active {
   border-color: var(--line-fuerte);
   background: var(--paper-dim);
 }
@@ -445,7 +456,14 @@ svg {
   color: var(--muted);
 }
 
-.search > button:hover {
+@media (hover: hover) {
+  .search > button:hover {
+    background: var(--paper-dim);
+    color: var(--ink);
+  }
+}
+
+.search > button:active {
   background: var(--paper-dim);
   color: var(--ink);
 }
@@ -478,7 +496,13 @@ svg {
   line-height: 1.3;
 }
 
-.search-results li button:hover {
+@media (hover: hover) {
+  .search-results li button:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.search-results li button:active {
   background: var(--paper-dim);
 }
 
@@ -509,7 +533,14 @@ svg {
   text-align: left;
 }
 
-.search-more:hover {
+@media (hover: hover) {
+  .search-more:hover {
+    background: var(--paper-dim);
+    color: var(--ink);
+  }
+}
+
+.search-more:active {
   background: var(--paper-dim);
   color: var(--ink);
 }
@@ -580,7 +611,13 @@ svg {
   text-align: left;
 }
 
-.menu-item:hover {
+@media (hover: hover) {
+  .menu-item:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.menu-item:active {
   background: var(--paper-dim);
 }
 
@@ -621,7 +658,13 @@ svg {
   white-space: nowrap;
 }
 
-.segment:hover span {
+@media (hover: hover) {
+  .segment:hover span {
+    color: var(--ink);
+  }
+}
+
+.segment:active span {
   color: var(--ink);
 }
 
@@ -725,7 +768,13 @@ svg {
   color: inherit;
 }
 
-.notice button:hover {
+@media (hover: hover) {
+  .notice button:hover {
+    background: rgb(255 255 255 / 0.1);
+  }
+}
+
+.notice button:active {
   background: rgb(255 255 255 / 0.1);
 }
 
@@ -847,7 +896,13 @@ svg {
   border-top-color: var(--line);
 }
 
-.maplibregl-ctrl-group button:not(:disabled):hover {
+@media (hover: hover) {
+  .maplibregl-ctrl-group button:not(:disabled):hover {
+    background-color: var(--paper-dim);
+  }
+}
+
+.maplibregl-ctrl-group button:not(:disabled):active {
   background-color: var(--paper-dim);
 }
 
@@ -947,7 +1002,14 @@ svg {
   font-size: 1.2rem;
 }
 
-.maplibregl-popup-close-button:hover {
+@media (hover: hover) {
+  .maplibregl-popup-close-button:hover {
+    background-color: var(--paper-dim);
+    color: var(--ink);
+  }
+}
+
+.maplibregl-popup-close-button:active {
   background-color: var(--paper-dim);
   color: var(--ink);
 }
@@ -1206,7 +1268,13 @@ svg {
   white-space: nowrap;
 }
 
-.tool:hover {
+@media (hover: hover) {
+  .tool:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.tool:active {
   background: var(--paper-dim);
 }
 
@@ -1491,7 +1559,13 @@ svg {
   font-weight: 600;
 }
 
-.modo button:hover {
+@media (hover: hover) {
+  .modo button:hover {
+    background: rgb(255 255 255 / 0.08);
+  }
+}
+
+.modo button:active {
   background: rgb(255 255 255 / 0.08);
 }
 
@@ -1501,7 +1575,13 @@ svg {
   color: var(--primario-tinta);
 }
 
-.modo button.primario:hover {
+@media (hover: hover) {
+  .modo button.primario:hover {
+    background: var(--primario-sobre);
+  }
+}
+
+.modo button.primario:active {
   background: var(--primario-sobre);
 }
 
@@ -1571,7 +1651,14 @@ svg {
   color: var(--muted);
 }
 
-.ficha-cerrar:hover {
+@media (hover: hover) {
+  .ficha-cerrar:hover {
+    background: var(--paper-dim);
+    color: var(--ink);
+  }
+}
+
+.ficha-cerrar:active {
   background: var(--paper-dim);
   color: var(--ink);
 }
@@ -1653,7 +1740,13 @@ svg {
   font-weight: 600;
 }
 
-.ficha-acciones button:hover {
+@media (hover: hover) {
+  .ficha-acciones button:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.ficha-acciones button:active {
   background: var(--paper-dim);
 }
 
@@ -1663,7 +1756,13 @@ svg {
   color: var(--primario-tinta);
 }
 
-.ficha-acciones button.primario:hover {
+@media (hover: hover) {
+  .ficha-acciones button.primario:hover {
+    background: var(--primario-sobre);
+  }
+}
+
+.ficha-acciones button.primario:active {
   background: var(--primario-sobre);
 }
 
@@ -1673,7 +1772,13 @@ svg {
   color: var(--signal);
 }
 
-.ficha-acciones button.peligro:hover {
+@media (hover: hover) {
+  .ficha-acciones button.peligro:hover {
+    background: color-mix(in srgb, var(--signal) 24%, transparent);
+  }
+}
+
+.ficha-acciones button.peligro:active {
   background: color-mix(in srgb, var(--signal) 24%, transparent);
 }
 
@@ -1740,7 +1845,14 @@ button.enlace {
   font-weight: 600;
 }
 
-button.enlace:hover {
+@media (hover: hover) {
+  button.enlace:hover {
+    border-color: var(--line-fuerte);
+    background: var(--paper-dim);
+  }
+}
+
+button.enlace:active {
   border-color: var(--line-fuerte);
   background: var(--paper-dim);
 }
@@ -1814,7 +1926,13 @@ button.enlace:hover {
   cursor: pointer;
 }
 
-.opcion:hover {
+@media (hover: hover) {
+  .opcion:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.opcion:active {
   background: var(--paper-dim);
 }
 
@@ -2019,7 +2137,13 @@ button.enlace:hover {
   box-shadow: 0 0 0 1.5px var(--paper), 0 0 0 3px var(--ink);
 }
 
-.fibra-chip:hover {
+@media (hover: hover) {
+  .fibra-chip:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.fibra-chip:active {
   background: var(--paper-dim);
 }
 
@@ -2091,7 +2215,13 @@ button.integ-mini {
   font-weight: 600;
 }
 
-button.integ-mini:hover {
+@media (hover: hover) {
+  button.integ-mini:hover {
+    background: var(--paper-dim);
+  }
+}
+
+button.integ-mini:active {
   background: var(--paper-dim);
 }
 
@@ -2266,7 +2396,13 @@ button.integ-enlace {
   text-underline-offset: 3px;
 }
 
-button.integ-enlace:hover {
+@media (hover: hover) {
+  button.integ-enlace:hover {
+    text-decoration-color: var(--ink);
+  }
+}
+
+button.integ-enlace:active {
   text-decoration-color: var(--ink);
 }
 
@@ -2475,7 +2611,13 @@ button.integ-enlace:hover {
   font-weight: 600;
 }
 
-.usuarios-acciones button:hover {
+@media (hover: hover) {
+  .usuarios-acciones button:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.usuarios-acciones button:active {
   background: var(--paper-dim);
 }
 
@@ -2813,8 +2955,15 @@ button.integ-enlace:hover {
   font-weight: 600;
 }
 
-.carta-herr button:hover,
-.carta-cercanos button:hover {
+@media (hover: hover) {
+  .carta-herr button:hover,
+  .carta-cercanos button:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.carta-herr button:active,
+.carta-cercanos button:active {
   background: var(--paper-dim);
 }
 
@@ -3154,8 +3303,17 @@ button.integ-enlace:hover {
   text-align: right;
 }
 
-.punta-cab:hover,
 .punta.marcada .punta-cab {
+  background: rgb(255 255 255 / 0.08);
+}
+
+@media (hover: hover) {
+  .punta-cab:hover {
+    background: rgb(255 255 255 / 0.08);
+  }
+}
+
+.punta-cab:active {
   background: rgb(255 255 255 / 0.08);
 }
 
@@ -3201,7 +3359,13 @@ button.integ-enlace:hover {
   stroke: none;
 }
 
-.asa:hover {
+@media (hover: hover) {
+  .asa:hover {
+    color: #fff;
+  }
+}
+
+.asa:active {
   color: #fff;
 }
 
@@ -3357,8 +3521,15 @@ button.integ-enlace:hover {
   padding: 1px 7px 1px 0;
 }
 
-.fibra:hover,
-.puerto:hover {
+@media (hover: hover) {
+  .fibra:hover,
+  .puerto:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.fibra:active,
+.puerto:active {
   background: var(--paper-dim);
 }
 
@@ -3444,7 +3615,13 @@ button.integ-enlace:hover {
   color: var(--muted);
 }
 
-.equipo .asa:hover {
+@media (hover: hover) {
+  .equipo .asa:hover {
+    color: var(--ink);
+  }
+}
+
+.equipo .asa:active {
   color: var(--ink);
 }
 
@@ -3461,7 +3638,13 @@ button.integ-enlace:hover {
   line-height: 1.2;
 }
 
-.equipo-cab:hover {
+@media (hover: hover) {
+  .equipo-cab:hover {
+    background: rgb(0 0 0 / 0.05);
+  }
+}
+
+.equipo-cab:active {
   background: rgb(0 0 0 / 0.05);
 }
 
@@ -3494,13 +3677,28 @@ button.integ-enlace:hover {
   color: rgb(255 255 255 / 0.72);
 }
 
-.equipo.olt .equipo-cab:hover {
+@media (hover: hover) {
+  .equipo.olt .equipo-cab:hover {
+    background: rgb(255 255 255 / 0.06);
+  }
+}
+
+.equipo.olt .equipo-cab:active {
   background: rgb(255 255 255 / 0.06);
 }
 
 /* sobre el chasis oscuro, el puerto que se señala o se elige se aclara apenas (el texto sigue en blanco) */
-.equipo.olt .puerto:hover,
 .equipo.olt .puerto.elegida {
+  background: rgb(255 255 255 / 0.13);
+}
+
+@media (hover: hover) {
+  .equipo.olt .puerto:hover {
+    background: rgb(255 255 255 / 0.13);
+  }
+}
+
+.equipo.olt .puerto:active {
   background: rgb(255 255 255 / 0.13);
 }
 
@@ -3694,7 +3892,13 @@ button.integ-enlace:hover {
   font-weight: 700;
 }
 
-.carta-zoom button:hover {
+@media (hover: hover) {
+  .carta-zoom button:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.carta-zoom button:active {
   background: var(--paper-dim);
 }
 
@@ -3853,7 +4057,13 @@ button.integ-enlace:hover {
   font-weight: 600;
 }
 
-.carta-pie button:not(:disabled):hover {
+@media (hover: hover) {
+  .carta-pie button:not(:disabled):hover {
+    background: rgb(255 255 255 / 0.08);
+  }
+}
+
+.carta-pie button:not(:disabled):active {
   background: rgb(255 255 255 / 0.08);
 }
 
@@ -3863,7 +4073,13 @@ button.integ-enlace:hover {
   color: var(--primario-tinta);
 }
 
-.carta-pie button.primario:not(:disabled):hover {
+@media (hover: hover) {
+  .carta-pie button.primario:not(:disabled):hover {
+    background: var(--primario-sobre);
+  }
+}
+
+.carta-pie button.primario:not(:disabled):active {
   background: var(--primario-sobre);
 }
 
@@ -3874,7 +4090,13 @@ button.integ-enlace:hover {
   color: #ffb07a;
 }
 
-.carta-pie button.peligro:not(:disabled):hover {
+@media (hover: hover) {
+  .carta-pie button.peligro:not(:disabled):hover {
+    background: rgb(255 138 61 / 0.28);
+  }
+}
+
+.carta-pie button.peligro:not(:disabled):active {
   background: rgb(255 138 61 / 0.28);
 }
 
@@ -4205,11 +4427,21 @@ button.integ-enlace:hover {
   min-height: var(--tap);
 }
 
-.olt-actualizar:hover,
-.olt-novedad-botones button:hover,
-.olt-botones button:hover,
-.olt-mas button:hover,
-.olt-selectores > button:hover {
+@media (hover: hover) {
+  .olt-actualizar:hover,
+  .olt-novedad-botones button:hover,
+  .olt-botones button:hover,
+  .olt-mas button:hover,
+  .olt-selectores > button:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.olt-actualizar:active,
+.olt-novedad-botones button:active,
+.olt-botones button:active,
+.olt-mas button:active,
+.olt-selectores > button:active {
   background: var(--paper-dim);
 }
 
@@ -4244,7 +4476,13 @@ button.integ-enlace:hover {
   white-space: nowrap;
 }
 
-.olt-pestanas button:hover {
+@media (hover: hover) {
+  .olt-pestanas button:hover {
+    color: var(--ink);
+  }
+}
+
+.olt-pestanas button:active {
   color: var(--ink);
 }
 
@@ -4379,7 +4617,13 @@ button.integ-enlace:hover {
   border-left: 0;
 }
 
-.olt-cifra:hover {
+@media (hover: hover) {
+  .olt-cifra:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.olt-cifra:active {
   background: var(--paper-dim);
 }
 
@@ -4511,8 +4755,15 @@ button.integ-enlace:hover {
   font-weight: 600;
 }
 
-.olt-lapsos button:hover,
-.olt-chips button:hover {
+@media (hover: hover) {
+  .olt-lapsos button:hover,
+  .olt-chips button:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.olt-lapsos button:active,
+.olt-chips button:active {
   background: var(--paper-dim);
 }
 
@@ -4805,8 +5056,17 @@ button.integ-enlace:hover {
   text-align: left;
 }
 
-.olt-fila:hover,
 .olt-fila[aria-expanded='true'] {
+  background: var(--paper-dim);
+}
+
+@media (hover: hover) {
+  .olt-fila:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.olt-fila:active {
   background: var(--paper-dim);
 }
 
@@ -4909,7 +5169,13 @@ button.integ-enlace:hover {
   font: 600 0.833rem/1.2 var(--font);
 }
 
-.senal-ver-cajas:hover {
+@media (hover: hover) {
+  .senal-ver-cajas:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.senal-ver-cajas:active {
   background: var(--paper-dim);
 }
 
@@ -5046,9 +5312,17 @@ button.integ-enlace:hover {
   font-weight: 600;
 }
 
-.olt-equipo-agregar button:hover,
-.olt-form-botones button:hover,
-.chasis-lista button:hover {
+@media (hover: hover) {
+  .olt-equipo-agregar button:hover,
+  .olt-form-botones button:hover,
+  .chasis-lista button:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.olt-equipo-agregar button:active,
+.olt-form-botones button:active,
+.chasis-lista button:active {
   background: var(--paper-dim);
 }
 
@@ -5058,7 +5332,13 @@ button.integ-enlace:hover {
   color: var(--primario-tinta);
 }
 
-.olt-cuerpo button.primario:hover {
+@media (hover: hover) {
+  .olt-cuerpo button.primario:hover {
+    background: var(--primario-sobre);
+  }
+}
+
+.olt-cuerpo button.primario:active {
   background: var(--primario-sobre);
 }
 
@@ -5179,7 +5459,13 @@ button.integ-enlace:hover {
   cursor: pointer;
 }
 
-.chasis-slot.con-placa:hover .chasis-frente {
+@media (hover: hover) {
+  .chasis-slot.con-placa:hover .chasis-frente {
+    stroke: var(--ink);
+  }
+}
+
+.chasis-slot.con-placa:active .chasis-frente {
   stroke: var(--ink);
 }
 
@@ -5260,7 +5546,14 @@ button.integ-enlace:hover {
   stroke-dasharray: 1.6 1.6;
 }
 
-.chasis-puerto:hover rect {
+@media (hover: hover) {
+  .chasis-puerto:hover rect {
+    stroke: var(--ink);
+    stroke-width: 1.3;
+  }
+}
+
+.chasis-puerto:active rect {
   stroke: var(--ink);
   stroke-width: 1.3;
 }
@@ -5377,7 +5670,13 @@ button.integ-enlace:hover {
   min-width: 0;
 }
 
-.chasis-chip:hover {
+@media (hover: hover) {
+  .chasis-chip:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.chasis-chip:active {
   background: var(--paper-dim);
 }
 

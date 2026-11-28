@@ -1,4 +1,4 @@
-# Plataforma FTTH · kit 0.14.0
+# Plataforma FTTH · kit 0.14.1
 
 Plataforma web para registrar de forma gráfica el despliegue de redes FTTH:
 mapa de fondo, login, las herramientas para cargar la red (postes, cajas,
@@ -841,8 +841,10 @@ miran, y con `barra.mjs` (escritorio y teléfono de 390 × 844, y a 360 px de
 ancho): que las dos barras entren en la pantalla, que con mouse los botones
 sean bajos y con dedos se puedan tocar, que los avisos no tapen los menús ni
 la leyenda, que la ficha no tape los botones del mapa, el aspecto claro y que
-se recuerde, la página de entrada, y que el punto medio que separa datos
-tenga su ancho. Además se miraron una por una las pantallas en los dos
+se recuerde, la página de entrada, que el punto medio que separa datos tenga
+su ancho, y que el fondo de "mouse encima" valga solo donde hay mouse (0.14.1:
+en una pantalla táctil, un botón recién apagado no queda marcado, y lo que se
+aprieta se marca mientras se lo aprieta). Además se miraron una por una las pantallas en los dos
 aspectos, en escritorio y en teléfono. Falta verlo en un teléfono de verdad
 (el tamaño de la letra a la luz del día y que el iPhone no agrande la página
 al escribir en un campo) y en Safari y Firefox (ahí, también el punto medio:

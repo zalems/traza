@@ -1,5 +1,24 @@
 # Cambios
 
+## 0.14.1 · 28/11/2026
+
+Un arreglo de 0.14.0 para las pantallas táctiles, encontrado al revisar las
+capturas del teléfono antes de que se instalara. Solo el visor.
+
+- **En el teléfono, lo tocado ya no queda marcado.** Los botones cambian de
+  fondo cuando el mouse está encima. En una pantalla táctil ese fondo quedaba
+  puesto en lo último que se tocó, hasta tocar otra cosa: con la barra de
+  0.14.0, un botón recién apagado ("Señal", "Editar red") parecía prendido, y
+  los del zoom quedaban marcados. Pasaba desde antes con una fila de la lista
+  de ONT que se cerraba o un puerto de la placa de la OLT en la carta, que
+  seguían viéndose elegidos. Ahora ese fondo vale solo donde hay mouse, y lo
+  que se aprieta se marca mientras se lo aprieta, con el mouse o con el dedo.
+- Probado como 0.14.0 (82 pruebas de Python, 3 de Node y 16 corridas en
+  Chromium), con las comprobaciones nuevas en `barra.mjs`; en las capturas de
+  escritorio de antes y de después del cambio la interfaz es la misma. No
+  probado en un teléfono de verdad: ahí, que lo apretado se marque depende
+  del navegador.
+
 ## 0.14.0 · 28/11/2026 · commit 025e94c
 
 La interfaz, más chica y más prolija: una barra arriba con todo a mano, letra
