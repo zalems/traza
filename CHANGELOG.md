@@ -1,6 +1,6 @@
 # Cambios
 
-## 0.14.1 · 28/11/2026
+## 0.14.1 · 28/11/2026 · commit 37e6d8b
 
 Un arreglo de 0.14.0 para las pantallas táctiles, encontrado al revisar las
 capturas del teléfono antes de que se instalara. Solo el visor.
