@@ -37,6 +37,10 @@ try {
   // Sin esa parte del navegador: se carga al usarse.
 }
 
+// En el iPhone, lo que se aprieta solo se marca (:active, ver css/app.css) si la página escucha
+// los toques.
+document.addEventListener('touchstart', () => {}, { passive: true });
+
 // ---------------------------------------------------------------- utilidades
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);

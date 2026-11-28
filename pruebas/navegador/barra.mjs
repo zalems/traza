@@ -98,6 +98,43 @@ if (movil) {
   comprobar(fuentes.escala === 'visible' && fuentes.separadas, 'en pantalla ancha entran las dos: la escala a la izquierda y las fuentes a la derecha');
 }
 
+// --- «Mouse encima» solo donde hay mouse: en una pantalla táctil lo tocado quedaba con ese fondo
+// (un botón recién apagado parecía prendido); ahí se marca mientras se lo aprieta.
+const SOBRE = 'rgb(27, 39, 56)'; // --paper-dim, el fondo de «mouse encima» y de «apretado»
+const fondoDe = (sel) => page.evaluate((s) => getComputedStyle(document.querySelector(s)).backgroundColor, sel);
+const SENAL = '#barra .senal-boton:not(.olt-boton)';
+if (movil) {
+  comprobar(await page.evaluate(() => matchMedia('(hover: none)').matches), 'el teléfono es una pantalla sin «mouse encima»');
+  await page.click(SENAL);
+  await page.waitForFunction((s) => document.querySelector(s).getAttribute('aria-pressed') === 'false', SENAL);
+  comprobar((await fondoDe(SENAL)) === 'rgba(0, 0, 0, 0)', 'un botón recién apagado con el dedo no queda marcado');
+  await page.click(SENAL); // la señal queda prendida, como estaba
+  await page.waitForFunction((s) => document.querySelector(s).getAttribute('aria-pressed') === 'true', SENAL);
+  // «Nodo» apretado y sin soltarlo encima (así no se elige). Se aprieta con el puntero: acá no vale
+  // «mouse encima», así que el fondo sale de la regla de lo apretado.
+  const nodo = await page.evaluate(() => {
+    const r = [...document.querySelectorAll('#herramientas .tool')].find((b) => /Nodo/.test(b.textContent)).getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  });
+  const fondoNodo = () => page.evaluate(() => getComputedStyle([...document.querySelectorAll('#herramientas .tool')].find((b) => /Nodo/.test(b.textContent))).backgroundColor);
+  await page.mouse.move(nodo.x, nodo.y);
+  const encima = await fondoNodo();
+  await page.mouse.down();
+  const apretado = await fondoNodo();
+  await page.mouse.move(nodo.x, 420);
+  await page.mouse.up();
+  comprobar(encima === 'rgba(0, 0, 0, 0)' && apretado === SOBRE && (await fondoNodo()) === 'rgba(0, 0, 0, 0)' && await page.evaluate(() => window.ftth.herramientas.modo() === 'ver'),
+    'y mientras se lo aprieta, se marca');
+} else {
+  comprobar(await page.evaluate(() => matchMedia('(hover: hover)').matches), 'con mouse hay «mouse encima»');
+  await page.hover('#barra .olt-boton');
+  comprobar((await fondoDe('#barra .olt-boton')) === SOBRE, 'y el botón sobre el que está el mouse se marca');
+  const medio = await caja('#barra .olt-boton');
+  await page.mouse.move(medio.x + medio.w / 2, medio.y + medio.h / 2);
+  await page.mouse.move(Math.round(ancho / 2), 400);
+  comprobar((await fondoDe('#barra .olt-boton')) === 'rgba(0, 0, 0, 0)', 'al salir, deja de estarlo');
+}
+
 // --- Las herramientas: con «Editar red» se muestran o se guardan, y se recuerda
 comprobar((await page.getAttribute('#editar-toggle', 'aria-pressed')) === 'true' && !(await caja('#herramientas')).oculto
   && await page.evaluate(() => document.body.classList.contains('editando')), 'al entrar, las herramientas de carga están a la vista');

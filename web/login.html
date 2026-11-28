@@ -127,7 +127,9 @@
       font-weight: 650;
       cursor: pointer;
     }
-    button:hover { background: var(--primario-sobre); }
+    /* «mouse encima», solo donde hay mouse; lo que se aprieta se marca mientras se aprieta */
+    @media (hover: hover) { button:hover { background: var(--primario-sobre); } }
+    button:active { background: var(--primario-sobre); }
     button[disabled] { opacity: 0.6; cursor: wait; }
     .error {
       margin: 0 0 10px;
@@ -160,6 +162,9 @@
     const form = document.getElementById('form');
     const error = document.getElementById('error');
     const button = document.getElementById('entrar');
+
+    // En el iPhone, lo que se aprieta solo se marca (:active) si la página escucha los toques.
+    document.addEventListener('touchstart', () => {}, { passive: true });
 
     // La posición del mapa viaja en el #hash y se conserva al entrar.
     const destino = './' + location.hash;
