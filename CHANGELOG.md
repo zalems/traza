@@ -1,6 +1,6 @@
 # Cambios
 
-## 0.14.0 · 28/11/2026
+## 0.14.0 · 28/11/2026 · commit 025e94c
 
 La interfaz, más chica y más prolija: una barra arriba con todo a mano, letra
 y botones más chicos, bordes de un pixel, y aspecto oscuro o claro. No cambia
