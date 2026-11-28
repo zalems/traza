@@ -30,7 +30,7 @@ function svgMarcador(tipo, variante) {
   const relleno = variante === 'proyectado' ? '#ffffff' : variante === 'baja' ? GRIS_BAJA : def.color;
   const borde = variante === 'proyectado' ? def.color : '#ffffff';
   const trazo = variante === 'proyectado' ? def.color : '#ffffff';
-  const grosor = tipo === 'poste' ? 4 : 5;
+  const grosor = tipo === 'poste' ? 3 : 4; // el borde blanco: 1,5 y 2 px en pantalla
   const guiones = variante === 'proyectado' ? ' stroke-dasharray="7 4"' : '';
   const r = d / 2 - grosor / 2;
   const forma = tipo === 'nodo'
@@ -38,9 +38,9 @@ function svgMarcador(tipo, variante) {
     : (k, extra) => `<circle cx="${c}" cy="${c}" r="${r + k}" ${extra}/>`;
   let glifo = '';
   if (tipo !== 'poste') {
-    const escala = (d * 0.56) / 24;
+    const escala = (d * 0.6) / 24;
     const desde = c - 12 * escala;
-    glifo = `<g transform="translate(${desde} ${desde}) scale(${escala})" fill="none" stroke="${trazo}" stroke-width="2.3" `
+    glifo = `<g transform="translate(${desde} ${desde}) scale(${escala})" fill="none" stroke="${trazo}" stroke-width="2.4" `
       + `stroke-linecap="round" stroke-linejoin="round">${GLIFOS[tipo]}</g>`;
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${w}" viewBox="0 0 ${w} ${w}">`

@@ -6,6 +6,10 @@ import { setupSearch } from './search.js';
 import { setupHerramientas } from './herramientas.js';
 
 const STORAGE_KEY = 'ftth.mapa.v1';
+// El aspecto de la página: oscuro (el de siempre al abrir) o claro. Lo pone index.html antes de
+// dibujar; acá se cambia y se recuerda en este navegador.
+const TEMA_KEY = 'ftth.tema';
+const TEMAS = { oscuro: '#111a28', claro: '#ffffff' };
 const IMAGERY_BASES = new Set(['imagery', 'hybrid']);
 
 const LOCALE = {
@@ -23,6 +27,15 @@ const LOCALE = {
 };
 
 const $ = (id) => document.getElementById(id);
+
+// El punto medio (·) que separa datos viene en un archivo de letra propio (ver css/app.css) y
+// el navegador recién lo pide cuando aparece uno: se pide al abrir, para que la primera ficha
+// no lo muestre un instante corrido.
+try {
+  document.fonts?.load('500 1em "Overpass Variable"', '·')?.catch(() => {});
+} catch {
+  // Sin esa parte del navegador: se carga al usarse.
+}
 
 // ---------------------------------------------------------------- utilidades
 
@@ -75,9 +88,56 @@ function sessionFlag(name) {
   }
 }
 
+function leerTema() {
+  return document.documentElement.dataset.tema === 'claro' ? 'claro' : 'oscuro';
+}
+
+function ponerTema(tema) {
+  const t = tema === 'claro' ? 'claro' : 'oscuro';
+  document.documentElement.dataset.tema = t;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', TEMAS[t]);
+  try {
+    localStorage.setItem(TEMA_KEY, t);
+  } catch {
+    // Sin almacenamiento: dura lo que la página.
+  }
+}
+
+// Un menú de la barra de arriba: se abre con su botón y se cierra con Escape, al tocar afuera
+// o al abrir otro.
+const menus = [];
+function armarMenu(caja, boton, panel) {
+  const poner = (abierto) => {
+    if (abierto) for (const m of menus) if (m.panel !== panel) m.poner(false);
+    panel.hidden = !abierto;
+    boton.setAttribute('aria-expanded', String(abierto));
+  };
+  boton.addEventListener('click', () => poner(panel.hidden));
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || panel.hidden) return;
+    const adentro = caja.contains(document.activeElement);
+    poner(false);
+    if (adentro) boton.focus();
+  });
+  document.addEventListener('pointerdown', (event) => {
+    if (!panel.hidden && !caja.contains(event.target)) poner(false);
+  });
+  const menu = { panel, poner };
+  menus.push(menu);
+  return menu;
+}
+
+// Lo que ocupa el aviso debajo de las barras: en pantallas angostas, la leyenda de la señal y
+// los botones del zoom bajan con él (app.css usa --aviso).
+function medirAviso() {
+  const aviso = $('notice');
+  document.documentElement.style.setProperty('--aviso', aviso.hidden ? '0px' : `${aviso.offsetHeight + 6}px`);
+}
+
 function showNotice(text) {
   $('notice-text').textContent = text;
   $('notice').hidden = false;
+  medirAviso();
 }
 
 // Confirmación breve que desaparece sola. Va por encima de lo que esté abierto
@@ -90,7 +150,7 @@ function ubicarToast() {
   // Con la carta de empalme abierta, el aviso va encima de su barra de abajo.
   const pieCarta = document.querySelector('#carta:not([hidden]) .carta-pie');
   if (pieCarta) tope = pieCarta.getBoundingClientRect().top;
-  for (const id of ['modo', 'ficha', 'bases']) {
+  for (const id of ['modo', 'ficha']) {
     const el = $(id);
     if (!el || el.hidden) continue;
     const r = el.getBoundingClientRect();
@@ -221,6 +281,9 @@ async function start() {
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();
 
+  // El zoom y la ubicación: en la computadora la hoja de estilo los lleva abajo a la derecha,
+  // encima de las fuentes del mapa; en el teléfono quedan arriba, debajo de la barra, donde
+  // no los tapa la ficha ni el cartel de lo que se está haciendo.
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   const geolocate = new maplibregl.GeolocateControl({
     positionOptions: { enableHighAccuracy: true, timeout: 15000 },
@@ -229,6 +292,8 @@ async function start() {
   });
   map.addControl(geolocate, 'top-right');
   map.addControl(new maplibregl.ScaleControl({ maxWidth: 110, unit: 'metric' }), 'bottom-left');
+  // Las fuentes del mapa, tal como las arma MapLibre: plegables y con su propia mención
+  // (pasarle opciones propias le quita esa mención).
   map.addControl(new maplibregl.AttributionControl(), 'bottom-right');
 
   geolocate.on('error', (err) => {
@@ -292,27 +357,14 @@ async function start() {
     baseOptions.append(label);
   }
 
-  // Panel de capas adicionales: ortofotos del IGN y fecha de los datos de calles.
-  const moreToggle = $('more-toggle');
-  const morePanel = $('more-panel');
+  // El menú de capas: el mapa de base, las ortofotos del IGN y la fecha de los datos de calles.
+  const menuCapas = armarMenu($('bases'), $('more-toggle'), $('more-panel'));
   const orthoToggle = $('ortho-toggle');
   const streetsDate = $('streets-date');
 
   const build = streets.info?.build?.match(/^(\d{4})(\d{2})(\d{2})$/);
   if (build) streetsDate.textContent = `Calles: datos de OpenStreetMap al ${build[3]}/${build[2]}/${build[1]}.`;
   else streetsDate.hidden = true;
-
-  const setMoreOpen = (open) => {
-    morePanel.hidden = !open;
-    moreToggle.setAttribute('aria-expanded', String(open));
-  };
-  moreToggle.addEventListener('click', () => setMoreOpen(morePanel.hidden));
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') setMoreOpen(false);
-  });
-  document.addEventListener('pointerdown', (event) => {
-    if (!morePanel.hidden && !$('bases').contains(event.target)) setMoreOpen(false);
-  });
 
   if (config.ortho) {
     orthoToggle.checked = state.ortho;
@@ -329,10 +381,11 @@ async function start() {
   } else {
     $('ortho-option').hidden = true;
   }
-  // Sesión: quién está conectado y cómo salir.
-  const session = $('session');
+  // El menú de la sesión: quién está conectado, el aspecto de la página, los usuarios y cómo salir.
+  const menuCuenta = armarMenu($('cuenta'), $('cuenta-toggle'), $('cuenta-panel'));
   if (user) {
     $('session-user').textContent = user;
+    $('cuenta-nombre').textContent = user;
     $('logout').addEventListener('click', async () => {
       try {
         await fetch('auth/logout', { method: 'POST' });
@@ -341,9 +394,15 @@ async function start() {
       }
     });
   } else {
-    session.hidden = true;
+    $('session').hidden = true;
+    $('logout').hidden = true;
   }
-  if (!config.ortho && !build && !user) moreToggle.hidden = true;
+  for (const input of $('tema-opciones').querySelectorAll('input')) {
+    input.checked = input.value === leerTema();
+    input.addEventListener('change', () => {
+      if (input.checked) ponerTema(input.value);
+    });
+  }
 
   // ------------------------------------------------- posición y coordenadas
 
@@ -429,14 +488,21 @@ async function start() {
   // --------------------------------------------------------- la red (carga)
 
   const herramientas = user ? setupHerramientas({ map, maplibregl, usuario: user, administra: sesion.administra, notify: showNotice, toast }) : null;
-  if (!user) $('herramientas').hidden = true;
+  if (!user) {
+    $('herramientas').hidden = true;
+    $('red-chip').hidden = true;
+  }
   // Quien administra maneja los usuarios desde acá (y desde la lista de redes).
   if (herramientas && sesion.administra) {
     $('usuarios').hidden = false;
     $('usuarios').addEventListener('click', () => {
-      setMoreOpen(false);
+      menuCuenta.poner(false);
       herramientas.abrirUsuarios();
     });
+  }
+  if (herramientas) {
+    $('ver-toda').hidden = false;
+    $('ver-toda').addEventListener('click', () => herramientas.verTodaLaRed());
   }
 
   setupSearch({ map, maplibregl, config, buscarEnRed: (texto) => herramientas?.buscarEnRed(texto) ?? [] });
@@ -446,14 +512,17 @@ async function start() {
       if (!$('toast').hidden) ubicarToast();
     });
     for (const id of ['modo', 'ficha']) observer.observe($(id));
+    // (el aviso también lo esconden otras partes: se mide cada vez que cambia de tamaño)
+    new ResizeObserver(medirAviso).observe($('notice'));
   }
 
   $('notice-close').addEventListener('click', () => {
     $('notice').hidden = true;
+    medirAviso();
   });
 
   // Para depurar desde la consola del navegador.
-  window.ftth = { map, setBase, config, state, herramientas };
+  window.ftth = { map, setBase, config, state, herramientas, ponerTema, menuCapas };
 }
 
 start().catch((err) => {

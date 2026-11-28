@@ -1,5 +1,68 @@
 # Cambios
 
+## 0.14.0 · 28/11/2026
+
+La interfaz, más chica y más prolija: una barra arriba con todo a mano, letra
+y botones más chicos, bordes de un pixel, y aspecto oscuro o claro. No cambia
+nada de lo que se guarda ni de la API: es solo el visor.
+
+- **Una barra arriba.** A la izquierda, la red en uso, el buscador y "Ver toda
+  la red"; a la derecha, lo que se prende o se abre con un toque: **Señal**,
+  **OLT**, **Capas**, **Editar red** y la sesión, cada uno con su dibujo y su
+  nombre (en pantallas angostas, solo el dibujo). Antes estaba repartido: el
+  buscador arriba, las herramientas a la izquierda, la señal y la OLT a la
+  derecha y los mapas de base abajo.
+- **Editar red.** Las herramientas para cargar (Ver, Nodo, Poste, Caja, NAP,
+  Botella, Cliente, Reserva y Cable) van en una fila debajo de la barra y se
+  muestran o se guardan con "Editar red": guardadas, el mapa queda limpio para
+  mirar. Se recuerda en cada navegador. Con ellas guardadas, desde la ficha de
+  cada cosa se sigue pudiendo editar, mover y borrar.
+- **Capas.** El mapa de base (Calles, Híbrido, Satélite, IGN) y las ortofotos
+  pasan al menú "Capas" de la barra; ya no ocupan el borde de abajo.
+- **La sesión y el aspecto.** El botón con el nombre de quien entró abre
+  Usuarios (quien administra), Salir y el aspecto de la página: **oscuro** (el
+  de siempre al abrir) o **claro**. Se recuerda en ese navegador y vale
+  también para la página de entrada. Ya no depende de cómo esté puesto el
+  sistema del teléfono o de la computadora.
+- **Todo más chico y más definido.** La letra base baja de 15 a 12,5 px (13,5
+  en pantallas táctiles) y todos los textos, en proporción. Los botones y los
+  campos pasan de entre 34 y 40 px de alto a 28 (24 los de las listas); en
+  pantallas táctiles quedan en 38 y 32, para el dedo. Los paneles llevan borde
+  de un pixel y esquinas más chicas, y la ficha es más angosta. Los botones
+  dejan el borde de tinta: borde fino, el principal lleno en azul, y lo
+  elegido (una herramienta, una pestaña, una opción) teñido de azul; el
+  naranja queda para avisos y para lo que borra. Lo mismo en la carta de
+  empalme (cabecera, pie, renglones de fibras y puertos más bajos, fibras
+  dibujadas más finas), en el tablero de la OLT (cifras, pestañas, tablas y
+  botones) y en la página de entrada.
+- **Los datos de un renglón, bien separados.** En toda la interfaz los datos
+  van separados por un punto medio ("6 clientes · 5 en línea"). La letra de la
+  interfaz (Overpass) trae ese signo sin ancho y el punto quedaba pegado a lo
+  que sigue ("6 clientes ·5 en línea"); pasaba desde la primera versión. Ahora
+  ese signo sale de un archivo de letra propio, de 1 KB, con el mismo dibujo y
+  su ancho (cómo se hizo, en `LICENCIAS.md`).
+- **En el mapa.** Los íconos de los elementos, los cables y los rótulos son un
+  poco más chicos y de borde más fino. El zoom y la ubicación van abajo a la
+  derecha y se corren al abrirse la ficha (en el teléfono quedan arriba,
+  debajo de las barras, donde no los tapa la ficha); las fuentes del mapa
+  quedan en una pastilla que se despliega con su botón (en el teléfono,
+  mientras está desplegada ocupa el renglón de abajo y la escala le deja el
+  lugar: vuelve al mover el mapa). La leyenda de la señal va arriba a la
+  izquierda y los avisos salen debajo de las barras.
+- **Ver toda la red.** Botón nuevo junto al buscador: encuadra todo lo
+  cargado, sin que lo tapen las barras ni la ficha.
+- **En el teléfono.** El buscador es la lupa de la barra y se despliega sobre
+  ella al tocarla; el nombre de la red ocupa lo que queda. Las herramientas
+  llevan el dibujo arriba y el nombre abajo y entran las nueve a lo ancho
+  (también en 360 px; en 320, solo los dibujos). En el iPhone los campos
+  llevan letra de 16 px, que es lo que evita que la página se agrande al
+  escribir en ellos.
+- Probado: 82 pruebas de Python, 3 de Node y 16 corridas en Chromium (las 14
+  de antes, que pasan sin cambiar lo que miran, y `barra.mjs` en escritorio y
+  en teléfono), más todas las pantallas miradas una por una en los dos
+  aspectos. No probado: un teléfono de verdad (el tamaño de la letra a la luz
+  del día, el iPhone) ni Safari o Firefox.
+
 ## 0.13.0 · 15/11/2026 · commit 2db614f
 
 Las placas de la OLT del nodo, vinculadas con las placas reales; lo que

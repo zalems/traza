@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Corre todas las pruebas en navegador (escritorio, teléfono y modo oscuro) y dice cuáles fallaron.
+# Corre todas las pruebas en navegador (escritorio, teléfono y aspecto claro) y dice cuáles fallaron.
 cd "$(dirname "$0")" || exit 1
 fallas=0
-for t in "humo.mjs" "olt.mjs" "olt.mjs movil" "olt.mjs movil oscuro" "olt-historia.mjs" "olt-historia.mjs movil" "regresion.mjs" "regresion.mjs movil" \
-    "equipos.mjs" "equipos.mjs movil" "equipos.mjs movil oscuro" "placas.mjs" "placas.mjs movil" "placas.mjs movil oscuro"; do
+for t in "humo.mjs" "barra.mjs" "barra.mjs movil" "olt.mjs" "olt.mjs movil" "olt.mjs movil claro" "olt-historia.mjs" "olt-historia.mjs movil" "regresion.mjs" "regresion.mjs movil" \
+    "equipos.mjs" "equipos.mjs movil" "equipos.mjs movil claro" "placas.mjs" "placas.mjs movil" "placas.mjs movil claro"; do
   a=$(date +%s)
   # shellcheck disable=SC2086
   salida="$(node $t 2>&1)"; rc=$?

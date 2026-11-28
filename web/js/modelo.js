@@ -4,13 +4,13 @@
 // tam: diámetro del ícono en el mapa (px). orden: los de número mayor se
 // dibujan encima cuando se superponen.
 export const ELEMENTOS = {
-  nodo: { label: 'Nodo', nombre: 'Nodo / OLT', genero: 'm', prefijo: 'NODO', color: '#111827', tam: 30, orden: 7, descripcion: 'Nodo, central u OLT' },
-  poste: { label: 'Poste', nombre: 'Poste', genero: 'm', prefijo: 'P', color: '#6f7a85', tam: 15, orden: 1, descripcion: 'Poste donde se sostiene el cable' },
-  caja: { label: 'Caja', nombre: 'Caja de distribución', genero: 'f', prefijo: 'CJ', color: '#6d28d9', tam: 26, orden: 5, descripcion: 'Caja de distribución' },
-  nap: { label: 'NAP', nombre: 'NAP', genero: 'f', prefijo: 'NAP', color: '#e8590c', tam: 26, orden: 6, descripcion: 'Caja terminal de abonados' },
-  botella: { label: 'Botella', nombre: 'Botella de empalme', genero: 'f', prefijo: 'BOT', color: '#0e7490', tam: 26, orden: 4, descripcion: 'Botella o mufa de empalme' },
-  cliente: { label: 'Cliente', nombre: 'Cliente', genero: 'm', prefijo: 'CLI', color: '#15803d', tam: 21, orden: 3, descripcion: 'Domicilio del abonado, con su ONT' },
-  reserva: { label: 'Reserva', nombre: 'Reserva de cable', genero: 'f', prefijo: 'RES', color: '#a16207', tam: 20, orden: 2, descripcion: 'Reserva (coca) de cable' },
+  nodo: { label: 'Nodo', nombre: 'Nodo / OLT', genero: 'm', prefijo: 'NODO', color: '#111827', tam: 26, orden: 7, descripcion: 'Nodo, central u OLT' },
+  poste: { label: 'Poste', nombre: 'Poste', genero: 'm', prefijo: 'P', color: '#6f7a85', tam: 13, orden: 1, descripcion: 'Poste donde se sostiene el cable' },
+  caja: { label: 'Caja', nombre: 'Caja de distribución', genero: 'f', prefijo: 'CJ', color: '#6d28d9', tam: 22, orden: 5, descripcion: 'Caja de distribución' },
+  nap: { label: 'NAP', nombre: 'NAP', genero: 'f', prefijo: 'NAP', color: '#e8590c', tam: 22, orden: 6, descripcion: 'Caja terminal de abonados' },
+  botella: { label: 'Botella', nombre: 'Botella de empalme', genero: 'f', prefijo: 'BOT', color: '#0e7490', tam: 22, orden: 4, descripcion: 'Botella o mufa de empalme' },
+  cliente: { label: 'Cliente', nombre: 'Cliente', genero: 'm', prefijo: 'CLI', color: '#15803d', tam: 18, orden: 3, descripcion: 'Domicilio del abonado, con su ONT' },
+  reserva: { label: 'Reserva', nombre: 'Reserva de cable', genero: 'f', prefijo: 'RES', color: '#a16207', tam: 17, orden: 2, descripcion: 'Reserva (coca) de cable' },
 };
 
 export const CABLES = {

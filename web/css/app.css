@@ -1,6 +1,7 @@
-/* El mapa manda: la interfaz es de un solo color (tinta sobre papel) para que
-   todo el color quede libre para la red que se va a dibujar encima.
-   Seleccionado = invertido. El naranja se reserva para avisos, foco y marcadores. */
+/* El mapa manda. La interfaz va encima en paneles chicos: letra chica, bordes de un
+   pixel y botones bajos. Oscura al abrir (como un tablero de red) o clara, si se elige
+   ese aspecto en el menú de la sesión. Lo elegido se tiñe de azul; el naranja queda para
+   avisos, foco y marcadores, y el color pleno es de la red que se dibuja encima. */
 
 @font-face {
   font-family: 'Overpass Variable';
@@ -22,22 +23,131 @@
     U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
+/* El punto medio (·) que separa datos en toda la interfaz. Overpass lo trata como un signo
+   que se combina con la letra de al lado (para la l·l catalana) y los navegadores lo dibujan
+   sin ancho, pegado a lo que sigue. Este archivo trae solo ese signo, con el mismo dibujo y
+   su ancho; como se declara último, es el que vale para ese carácter. */
+@font-face {
+  font-family: 'Overpass Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/ui/overpass-punto-medio-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+00B7;
+}
+
+/* El aspecto oscuro: el de siempre al abrir (index.html pone data-tema antes de dibujar). */
 :root {
-  --ink: #16222c;
-  --paper: #fbfcfb;
-  --paper-dim: #e9edea;
-  --line: #b9c3bd;
-  --muted: #4d5b65;
-  --signal: #e8590c;
+  color-scheme: dark;
+
+  /* superficies y texto */
+  --paper: #111a28;
+  --paper-dim: #1b2738; /* lo que se señala, los renglones, las pastillas */
+  --pozo: #0b131f; /* donde se escribe */
+  --line: #27354a;
+  --line-fuerte: #3b4c65; /* el borde de los botones */
+  --campo: #55688a; /* el borde de donde se escribe o se elige: se tiene que ver */
+  --ink: #e7ecf3;
+  --muted: #93a2b7;
+  --signal: #ff8a3d;
+
+  /* lo elegido y lo principal */
+  --acento: #6ea8ff;
+  --acento-tinta: #a9cbff;
+  --acento-fondo: rgb(110 168 255 / 0.14);
+  --acento-borde: rgb(110 168 255 / 0.5);
+  --primario: #2c6be0;
+  --primario-sobre: #3b7af0;
+  --primario-tinta: #ffffff;
+
+  /* las barras que tienen que notarse: el cartel de lo que se está haciendo, los avisos, el pie de la carta */
+  --inv: #1e2b3f;
+  --inv-tinta: #e7ecf3;
+  --inv-linea: #3b4c65;
+
+  /* textos de estado sobre una superficie */
+  --bien: #5fd6a0;
+  --atencion: #f6c152;
+  --mal: #ff8478;
 
   --font: 'Overpass Variable', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --radius: 9px;
-  --radius-inner: 6px;
-  --edge: 12px;
-  --tap: 40px;
-  --shadow: 0 1px 1px rgb(22 34 44 / 0.22), 0 3px 10px rgb(22 34 44 / 0.16);
+  --radius: 6px;
+  --radius-inner: 4px;
+  --edge: 8px;
+  --tap: 28px; /* alto de botones y campos */
+  --tap-s: 24px; /* botones chicos: en renglones de listas y tablas */
+  --barra: 40px; /* alto de la barra de arriba */
+  --herr: 36px; /* alto de la barra de herramientas */
+  --fila: 24px; /* un renglón de la carta: una fibra, un puerto */
+  --punto: 13px; /* el punto de color de una fibra */
+  --ficha-w: 336px;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.45), 0 6px 18px rgb(0 0 0 / 0.3);
 
   /* la carta de empalme: bandeja, chaqueta de los cables, cajas de los equipos */
+  --bandeja: #0c131e;
+  --bandeja-punto: #223046;
+  --chaqueta: #0b1014;
+  --chaqueta-luz: #36424b;
+  --caja-luz: #3c4a5b;
+  --caja: #293646;
+  --caja-sombra: #1b2532;
+  --hebra-borde: rgb(196 212 222 / 0.34);
+  --sombra-bloque: 0 1px 2px rgb(0 0 0 / 0.6), 0 8px 18px rgb(0 0 0 / 0.42);
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  /* dónde termina la barra de arriba y dónde empieza lo que va debajo, a la izquierda */
+  --tope: calc(var(--edge) + var(--safe-top) + var(--barra));
+  --bajo-barras: calc(var(--tope) + 6px);
+}
+
+/* Con dedos, todo lo que se toca es más alto (la letra sube apenas: ver html). */
+@media (pointer: coarse) {
+  :root {
+    --tap: 38px;
+    --tap-s: 32px;
+    --barra: 46px;
+    --herr: 50px;
+    --fila: 30px;
+    --punto: 15px;
+  }
+}
+
+/* En pantallas angostas las herramientas llevan el dibujo arriba y el nombre abajo: su barra es más alta. */
+@media (max-width: 899px) and (pointer: fine) {
+  :root {
+    --herr: 44px;
+  }
+}
+
+/* El aspecto claro: para la calle a pleno sol, o por gusto. */
+:root[data-tema='claro'] {
+  color-scheme: light;
+  --paper: #ffffff;
+  --paper-dim: #edf0f4;
+  --pozo: #ffffff;
+  --line: #d7dde5;
+  --line-fuerte: #b6c0cc;
+  --campo: #8793a3;
+  --ink: #16212c;
+  --muted: #566473;
+  --signal: #c2410c;
+  --acento: #1f6feb;
+  --acento-tinta: #1554b8;
+  --acento-fondo: rgb(31 111 235 / 0.1);
+  --acento-borde: rgb(31 111 235 / 0.5);
+  --primario: #1f6feb;
+  --primario-sobre: #1a60cf;
+  --inv: #16212c;
+  --inv-tinta: #f3f5f8;
+  --inv-linea: #4a5868;
+  --bien: #0d6b3c;
+  --atencion: #7a4d00;
+  --mal: #b3261e;
+  --shadow: 0 1px 2px rgb(16 24 40 / 0.16), 0 4px 14px rgb(16 24 40 / 0.14);
   --bandeja: #dde3df;
   --bandeja-punto: #bdc7c1;
   --chaqueta: #262e34;
@@ -47,39 +157,11 @@
   --caja-sombra: #c6d0d6;
   --hebra-borde: rgb(16 24 30 / 0.72);
   --sombra-bloque: 0 1px 2px rgb(22 34 44 / 0.24), 0 5px 14px rgb(22 34 44 / 0.13);
-
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --safe-left: env(safe-area-inset-left, 0px);
-  --safe-right: env(safe-area-inset-right, 0px);
 }
 
-@media (pointer: coarse) {
-  :root {
-    --tap: 46px;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ink: #eef2f0;
-    --paper: #18232c;
-    --paper-dim: #24323d;
-    --line: #3d4c57;
-    --muted: #a9b6bd;
-    --signal: #ff8a3d;
-    --shadow: 0 1px 1px rgb(0 0 0 / 0.5), 0 3px 12px rgb(0 0 0 / 0.4);
-    --bandeja: #0f171d;
-    --bandeja-punto: #24323b;
-    --chaqueta: #0b1014;
-    --chaqueta-luz: #36424b;
-    --caja-luz: #3f4c56;
-    --caja: #2b3740;
-    --caja-sombra: #1d262d;
-    --hebra-borde: rgb(196 212 222 / 0.34);
-    --sombra-bloque: 0 1px 2px rgb(0 0 0 / 0.6), 0 8px 18px rgb(0 0 0 / 0.42);
-    color-scheme: dark;
-  }
+/* Con las herramientas a la vista («Editar red»), lo que va debajo de la barra baja un renglón. */
+body.editando {
+  --bajo-barras: calc(var(--tope) + 6px + var(--herr) + 6px);
 }
 
 *,
@@ -94,16 +176,29 @@ body {
   margin: 0;
 }
 
+/* Todas las letras se miden en rem: este es el único número que las agranda o las achica. */
+html {
+  font-size: 12.5px;
+}
+
+@media (pointer: coarse) {
+  html {
+    font-size: 13.5px;
+  }
+}
+
 body {
   overflow: hidden;
   background: var(--paper-dim);
   color: var(--ink);
-  font: 500 15px/1.35 var(--font);
+  font: 500 1rem/1.4 var(--font);
   -webkit-text-size-adjust: 100%;
 }
 
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -118,9 +213,18 @@ input {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* El iPhone agranda la página al entrar a un campo con letra de menos de 16 px: ahí los campos la llevan de ese tamaño. */
+@supports (-webkit-touch-callout: none) {
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 :focus-visible {
-  outline: 3px solid var(--signal);
-  outline-offset: 2px;
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
 }
 
 [hidden] {
@@ -138,11 +242,11 @@ input {
 }
 
 svg {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 2;
+  stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -159,25 +263,158 @@ svg {
   box-shadow: var(--shadow);
 }
 
+/* --------------------------------------------------- la barra de arriba */
+
+/* Una sola fila: la red, el buscador y, a la derecha, lo que se prende o se abre con un
+   toque (la señal, la OLT, las capas, las herramientas de carga, la sesión). */
+.barra {
+  position: fixed;
+  z-index: 4;
+  top: calc(var(--edge) + var(--safe-top));
+  left: calc(var(--edge) + var(--safe-left));
+  right: calc(var(--edge) + var(--safe-right));
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--barra);
+  padding: 0 5px;
+}
+
+.barra-marca {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-right: 1px;
+}
+
+.barra-marca svg {
+  width: 24px;
+  height: 24px;
+  stroke: none;
+}
+
+.barra-marca rect {
+  fill: var(--paper-dim);
+}
+
+.barra-marca path {
+  stroke: var(--ink);
+  stroke-width: 2.6;
+}
+
+.barra-marca circle {
+  fill: var(--signal);
+}
+
+.barra-aire {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.barra-grupo {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+/* un botón de la barra: bajo, con borde fino, el dibujo y su nombre */
+.bt {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: calc(var(--barra) - 10px);
+  height: calc(var(--barra) - 10px);
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-inner);
+  background: transparent;
+  color: var(--ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bt svg {
+  flex: none;
+}
+
+.bt:hover {
+  border-color: var(--line-fuerte);
+  background: var(--paper-dim);
+}
+
+.bt[aria-pressed='true'],
+.bt[aria-expanded='true'] {
+  border-color: var(--acento-borde);
+  background: var(--acento-fondo);
+  color: var(--acento-tinta);
+}
+
+.bt.solo-icono {
+  padding: 0;
+}
+
+/* el botón de la red: dice en cuál se está */
+.red-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 230px;
+  padding: 0 5px 0 8px;
+}
+
+.red-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 650;
+  text-overflow: ellipsis;
+}
+
+.red-chip .caret {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+
+.red-chip.sin-elegir {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+/* el tablero de la OLT: el punto del dibujo va lleno */
+.olt-boton svg circle {
+  fill: currentColor;
+}
+
 /* ------------------------------------------------------------- buscador */
 
 .search {
-  position: fixed;
-  z-index: 3;
-  top: calc(var(--edge) + var(--safe-top));
-  left: calc(var(--edge) + var(--safe-left));
-  /* a la derecha quedan los botones de zoom */
-  width: min(380px, calc(100vw - 2 * var(--edge) - var(--tap) - 14px - var(--safe-left) - var(--safe-right)));
-  display: grid;
-  grid-template-columns: 1fr auto;
+  position: relative;
+  display: flex;
+  flex: 1 1 220px;
+  align-items: center;
+  min-width: 0;
+  max-width: 340px;
+  height: calc(var(--barra) - 10px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-inner);
+  background: var(--pozo);
+}
+
+.search:focus-within {
+  border-color: var(--acento);
+  box-shadow: 0 0 0 1px var(--acento);
 }
 
 .search input {
+  flex: 1;
   min-width: 0;
-  height: var(--tap);
-  padding: 0 4px 0 14px;
+  height: 100%;
+  padding: 0 2px 0 9px;
   border: 0;
-  border-radius: var(--radius) 0 0 var(--radius);
+  border-radius: var(--radius-inner) 0 0 var(--radius-inner);
   background: transparent;
   font-weight: 500;
 }
@@ -191,29 +428,36 @@ svg {
   text-overflow: ellipsis;
 }
 
+/* el foco se ve en el borde de todo el buscador */
 .search input:focus-visible {
-  outline-offset: -3px;
+  outline: none;
 }
 
 .search > button {
   display: grid;
+  flex: none;
   place-items: center;
-  width: var(--tap);
-  height: var(--tap);
+  width: calc(var(--barra) - 12px);
+  height: 100%;
   border: 0;
-  border-radius: 0 var(--radius) var(--radius) 0;
+  border-radius: 0 var(--radius-inner) var(--radius-inner) 0;
   background: transparent;
+  color: var(--muted);
 }
 
 .search > button:hover {
   background: var(--paper-dim);
+  color: var(--ink);
 }
 
 .search-results {
-  grid-column: 1 / -1;
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 8px);
+  left: -1px;
+  width: max(100%, min(340px, 100vw - 2 * var(--edge)));
   max-height: min(60vh, 420px);
   overflow-y: auto;
-  border-top: 1px solid var(--line);
 }
 
 .search-results ul {
@@ -226,7 +470,7 @@ svg {
   display: block;
   width: 100%;
   min-height: var(--tap);
-  padding: 9px 10px;
+  padding: 5px 8px;
   border: 0;
   border-radius: var(--radius-inner);
   background: transparent;
@@ -249,7 +493,7 @@ svg {
 
 .search-red small {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.867rem;
 }
 
 .search-more {
@@ -257,8 +501,8 @@ svg {
   width: calc(100% - 8px);
   min-height: var(--tap);
   margin: 0 4px 4px;
-  padding: 8px 10px;
-  border: 1px dashed var(--line);
+  padding: 4px 8px;
+  border: 1px dashed var(--line-fuerte);
   border-radius: var(--radius-inner);
   background: transparent;
   color: var(--muted);
@@ -273,71 +517,88 @@ svg {
 .search-message,
 .search-credit {
   margin: 0;
-  padding: 12px 14px;
+  padding: 9px 11px;
 }
 
 .search-credit {
-  padding-top: 6px;
+  padding-top: 4px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.8rem;
 }
 
-/* ---------------------------------------------------------------- aviso */
+/* ---------------------------------------------------- menús de la barra */
 
-.notice {
-  position: fixed;
-  z-index: 4;
-  top: calc(var(--edge) + var(--safe-top) + var(--tap) + 12px);
-  left: calc(var(--edge) + var(--safe-left));
-  width: min(440px, calc(100vw - 2 * var(--edge) - var(--safe-left) - var(--safe-right)));
+.barra-menu {
+  position: relative;
+  flex: none;
+}
+
+/* lo que se abre debajo de un botón: las capas, la sesión */
+.menu {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 9px);
+  right: 0;
   display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: start;
-  /* invertido respecto de los demás paneles: se tiene que notar */
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper);
+  gap: 8px;
+  width: min(292px, calc(100vw - 2 * var(--edge) - var(--safe-left) - var(--safe-right)));
+  padding: 10px;
 }
 
-.notice p {
+.menu-titulo {
   margin: 0;
-  padding: 11px 4px 11px 14px;
+  color: var(--muted);
+  font-size: 0.867rem;
+  font-weight: 650;
 }
 
-.notice button {
-  display: grid;
-  place-items: center;
-  width: var(--tap);
-  height: var(--tap);
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  color: inherit;
+.menu-titulo strong {
+  color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
-/* ------------------------------------------------------- mapas de base */
-
-.bases {
-  position: fixed;
-  z-index: 2;
-  bottom: calc(var(--edge) + var(--safe-bottom));
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: calc(100vw - 2 * var(--edge));
+.menu-fila {
   display: flex;
-  gap: 4px;
-  padding: 4px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
+.menu-fila > span {
+  color: var(--muted);
+  font-size: 0.867rem;
+  font-weight: 650;
+}
+
+.menu-item {
+  min-height: var(--tap);
+  padding: 2px 9px;
+  border: 1px solid var(--line-fuerte);
+  border-radius: var(--radius-inner);
+  background: transparent;
+  font-weight: 600;
+  text-align: left;
+}
+
+.menu-item:hover {
+  background: var(--paper-dim);
+}
+
+/* opciones que se excluyen, pegadas: el mapa de base, el aspecto */
 .segments {
   display: flex;
   min-width: 0;
   gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-inner);
+  background: var(--pozo);
 }
 
 .segment {
   position: relative;
   display: block;
+  flex: 1 1 auto;
   cursor: pointer;
 }
 
@@ -352,31 +613,31 @@ svg {
 .segment span {
   display: grid;
   place-items: center;
-  height: var(--tap);
-  padding: 0 15px;
-  border-radius: var(--radius-inner);
-  font-weight: 650;
-  letter-spacing: 0.005em;
+  height: calc(var(--tap) - 6px);
+  padding: 0 9px;
+  border-radius: 3px;
+  color: var(--muted);
+  font-weight: 600;
   white-space: nowrap;
 }
 
 .segment:hover span {
-  background: var(--paper-dim);
+  color: var(--ink);
 }
 
 .segment input:checked + span {
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--acento-fondo);
+  box-shadow: inset 0 0 0 1px var(--acento-borde);
+  color: var(--acento-tinta);
 }
 
 .segment input:focus-visible + span {
-  outline: 3px solid var(--signal);
-  outline-offset: 2px;
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
 }
 
 .segment input:disabled + span {
-  color: var(--muted);
-  opacity: 0.55;
+  opacity: 0.5;
   text-decoration: line-through;
 }
 
@@ -384,44 +645,19 @@ svg {
   cursor: not-allowed;
 }
 
-.more-toggle {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: var(--tap);
-  height: var(--tap);
-  border: 0;
-  border-left: 1px solid var(--line);
-  border-radius: 0 var(--radius-inner) var(--radius-inner) 0;
-  background: transparent;
-}
-
-.more-toggle:hover,
-.more-toggle[aria-expanded='true'] {
-  background: var(--paper-dim);
-}
-
-.more-panel {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 8px);
-  width: min(330px, calc(100vw - 2 * var(--edge)));
-  padding: 12px 14px;
-}
-
 .check {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 12px;
+  gap: 9px;
   align-items: start;
   cursor: pointer;
 }
 
 .check input {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   margin: 1px 0 0;
-  accent-color: var(--ink);
+  accent-color: var(--primario);
 }
 
 .check strong {
@@ -431,51 +667,66 @@ svg {
 
 .check small {
   display: block;
-  margin-top: 2px;
+  margin-top: 1px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.867rem;
   line-height: 1.35;
 }
 
 .more-note {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.867rem;
 }
 
-.check + .more-note,
-.more-note + .more-note {
-  margin-top: 10px;
-  padding-top: 10px;
+.menu > .check,
+.menu > .more-note,
+.menu > .menu-fila {
+  padding-top: 8px;
   border-top: 1px solid var(--line);
 }
 
-.session {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+/* ---------------------------------------------------------------- aviso */
+
+/* Debajo de las barras, al centro. Tiene que notarse: va sobre la superficie de las barras
+   que avisan, con una raya naranja. */
+.notice {
+  position: fixed;
+  /* por debajo de la barra de arriba, para que no tape sus menús */
+  z-index: 3;
+  top: var(--bajo-barras);
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: start;
+  width: max-content;
+  max-width: min(520px, calc(100vw - 2 * var(--edge) - var(--safe-left) - var(--safe-right)));
+  border-color: var(--inv-linea);
+  border-left: 3px solid var(--signal);
+  background: var(--inv);
+  color: var(--inv-tinta);
 }
 
-.session strong {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--ink);
-  font-weight: 650;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.notice p {
+  margin: 0;
+  padding: 6px 4px 6px 10px;
+  text-wrap: pretty;
 }
 
-.session button {
-  padding: 6px 12px;
-  border: 1px solid var(--line);
+.notice button {
+  display: grid;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  border: 0;
   border-radius: var(--radius-inner);
   background: transparent;
-  font-weight: 650;
+  color: inherit;
 }
 
-.session button:hover {
-  background: var(--paper-dim);
+.notice button:hover {
+  background: rgb(255 255 255 / 0.1);
 }
 
 /* ---------------------------------------------- coordenadas del cursor */
@@ -483,14 +734,14 @@ svg {
 .readout {
   position: fixed;
   z-index: 1;
-  left: calc(var(--edge) - 2px + var(--safe-left));
-  /* por encima de la escala y de la barra de mapas, a cualquier ancho */
-  bottom: calc(var(--edge) + var(--tap) + 20px + var(--safe-bottom));
+  left: calc(var(--edge) + var(--safe-left));
+  /* por encima de la escala */
+  bottom: calc(var(--edge) + 24px + var(--safe-bottom));
   display: flex;
-  gap: 14px;
-  padding: 3px 9px;
+  gap: 12px;
+  padding: 1px 7px;
   border-radius: var(--radius-inner);
-  font-size: 13px;
+  font-size: 0.833rem;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
@@ -505,13 +756,25 @@ svg {
   font-family: var(--font);
 }
 
+/* Arriba a la izquierda, debajo de las barras: la leyenda de la señal. */
+.maplibregl-ctrl-top-left {
+  top: var(--bajo-barras);
+  left: var(--safe-left);
+}
+
+.maplibregl-ctrl-top-left .maplibregl-ctrl {
+  margin: 0 0 0 var(--edge);
+}
+
+/* El zoom y la ubicación: en el teléfono, arriba a la derecha, debajo de las barras
+   (ahí no los tapa la ficha ni el cartel de lo que se está haciendo)… */
 .maplibregl-ctrl-top-right {
-  top: var(--safe-top);
+  top: var(--bajo-barras);
   right: var(--safe-right);
 }
 
 .maplibregl-ctrl-top-right .maplibregl-ctrl {
-  margin: var(--edge) var(--edge) 0 0;
+  margin: 0 var(--edge) 6px 0;
 }
 
 .maplibregl-ctrl-bottom-left {
@@ -519,9 +782,49 @@ svg {
   bottom: var(--safe-bottom);
 }
 
+.maplibregl-ctrl-bottom-left .maplibregl-ctrl {
+  margin: 0 0 var(--edge) var(--edge);
+}
+
 .maplibregl-ctrl-bottom-right {
   right: var(--safe-right);
   bottom: var(--safe-bottom);
+}
+
+.maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+  margin: 0 var(--edge) var(--edge) 0;
+}
+
+/* Un aviso a la vista ocupa su renglón debajo de las barras: en pantallas angostas, la
+   leyenda y los botones del zoom bajan con él (app.js lo mide y lo deja en --aviso). */
+@media (max-width: 1080px) {
+  .maplibregl-ctrl-top-left {
+    top: calc(var(--bajo-barras) + var(--aviso, 0px));
+  }
+}
+
+@media (max-width: 899px) {
+  .maplibregl-ctrl-top-right {
+    top: calc(var(--bajo-barras) + var(--aviso, 0px));
+  }
+}
+
+/* …y en pantallas anchas, abajo a la derecha, encima de las fuentes del mapa. Con la ficha
+   abierta se corren a su izquierda, para que no los tape. */
+@media (min-width: 900px) {
+  .maplibregl-ctrl-top-right {
+    top: auto;
+    bottom: calc(var(--edge) + 28px + var(--safe-bottom));
+  }
+
+  .maplibregl-ctrl-top-right .maplibregl-ctrl {
+    margin: 6px var(--edge) 0 0;
+  }
+
+  body:has(#ficha:not([hidden])) .maplibregl-ctrl-top-right,
+  body:has(#ficha:not([hidden])) .maplibregl-ctrl-bottom-right {
+    right: calc(var(--ficha-w) + var(--edge) + var(--safe-right));
+  }
 }
 
 .maplibregl-ctrl-group {
@@ -544,40 +847,72 @@ svg {
   border-top-color: var(--line);
 }
 
+.maplibregl-ctrl-group button:not(:disabled):hover {
+  background-color: var(--paper-dim);
+}
+
 .maplibregl-ctrl-group button:focus-visible {
-  outline: 3px solid var(--signal);
-  outline-offset: -3px;
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
   box-shadow: none;
 }
 
-@media (prefers-color-scheme: dark) {
-  /* los íconos de MapLibre son oscuros: se aclaran sobre el panel oscuro */
-  .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
-    filter: invert(1) hue-rotate(180deg);
-  }
+/* los íconos de MapLibre son oscuros: se aclaran sobre el panel oscuro */
+.maplibregl-ctrl-group button .maplibregl-ctrl-icon,
+.maplibregl-ctrl-attrib-button {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+:root[data-tema='claro'] .maplibregl-ctrl-group button .maplibregl-ctrl-icon,
+:root[data-tema='claro'] .maplibregl-ctrl-attrib-button {
+  filter: none;
 }
 
 .maplibregl-ctrl-scale {
   border-color: var(--ink);
+  border-width: medium 1px 1px;
   background: color-mix(in srgb, var(--paper) 82%, transparent);
   color: var(--ink);
-  font: 600 11px/1.5 var(--font);
+  font: 600 10px/1.5 var(--font);
 }
 
-.maplibregl-ctrl-attrib {
-  font-size: 11px;
+/* las fuentes del mapa: una pastilla que se despliega con su botón */
+.maplibregl-ctrl-attrib,
+.maplibregl-ctrl-attrib.maplibregl-compact {
+  margin: 0 var(--edge) var(--edge) 0;
+  border: 1px solid var(--line);
+  background-color: var(--paper);
+  color: var(--muted);
+  font-size: 10.5px;
 }
 
-/* La barra de mapas va centrada abajo: las fuentes del mapa ocupan solo el
-   espacio que queda a su derecha y, si no entran en una línea, bajan a otra. */
-@media (min-width: 641px) {
-  .maplibregl-ctrl-bottom-right {
-    max-width: calc(50vw - 200px);
+.maplibregl-ctrl-attrib a {
+  color: var(--ink);
+}
+
+/* En el teléfono las fuentes desplegadas ocupan casi todo el renglón de abajo: mientras
+   están a la vista, la escala les deja el lugar (MapLibre las pliega con el primer
+   movimiento del mapa, y ahí vuelve la escala). */
+@media (max-width: 460px) {
+  /* (el ancho es el de lo escrito: aparte van su botón, el relleno y el borde, 38 px) */
+  .maplibregl-ctrl-attrib,
+  .maplibregl-ctrl-attrib.maplibregl-compact {
+    max-width: calc(100vw - 2 * var(--edge) - 38px - var(--safe-left) - var(--safe-right));
+  }
+
+  .maplibregl-map:has(.maplibregl-ctrl-attrib.maplibregl-compact-show) .maplibregl-ctrl-scale {
+    visibility: hidden;
   }
 }
 
+.maplibregl-ctrl-attrib-button,
+.maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-button {
+  background-color: transparent;
+}
+
 .maplibregl-popup-content {
-  padding: 10px 34px 10px 12px;
+  padding: 8px 30px 8px 10px;
+  border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--paper);
   color: var(--ink);
@@ -606,10 +941,15 @@ svg {
 }
 
 .maplibregl-popup-close-button {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
+  color: var(--muted);
+  font-size: 1.2rem;
+}
+
+.maplibregl-popup-close-button:hover {
+  background-color: var(--paper-dim);
   color: var(--ink);
-  font-size: 20px;
 }
 
 .point {
@@ -619,25 +959,26 @@ svg {
 }
 
 .point code {
-  font: 600 14px/1.2 var(--font);
+  font: 600 0.933rem/1.2 var(--font);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   user-select: all;
 }
 
 .point button {
-  padding: 6px 12px;
-  border: 1px solid var(--ink);
+  min-height: var(--tap-s);
+  padding: 1px 10px;
+  border: 1px solid var(--primario);
   border-radius: var(--radius-inner);
-  background: var(--ink);
-  color: var(--paper);
-  font-weight: 650;
+  background: var(--primario);
+  color: var(--primario-tinta);
+  font-weight: 600;
 }
 
 .noscript {
   position: fixed;
   inset: auto var(--edge) var(--edge);
-  padding: 12px 14px;
+  padding: 10px 12px;
 }
 
 /* ---------------------------------------------------------------- señal */
@@ -648,20 +989,16 @@ svg {
   --senal-trafico: #0b9d58;
   --senal-luz: #ef9a00;
   --senal-caida: #dc2b25;
+  --senal-red: #9aa7b0;
+}
+
+:root[data-tema='claro'] {
   --senal-red: #3d4852;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --senal-red: #9aa7b0;
-  }
-}
-
+/* La leyenda, con sus cuentas: sobre el mapa, arriba a la izquierda, debajo de las barras. */
 .senal-ctrl {
-  display: grid;
-  justify-items: end;
-  gap: 8px;
-  /* la leyenda tiene ancho propio: el control no la achica al ancho del botón */
+  /* el control ocupa su lugar pero solo la leyenda recibe los toques */
   pointer-events: none;
 }
 
@@ -669,35 +1006,16 @@ svg {
   pointer-events: auto;
 }
 
-.senal-boton svg {
-  width: 22px;
-  height: 22px;
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-/* prendida: tinta, también con el puntero encima (MapLibre aclara los botones al pasar) */
-.maplibregl-ctrl-group button.senal-boton[aria-pressed='true'],
-.maplibregl-ctrl-group button.senal-boton[aria-pressed='true']:not(:disabled):hover {
-  background-color: var(--ink);
-}
-
-.senal-boton[aria-pressed='true'] svg {
-  stroke: var(--paper);
-}
-
 .senal-leyenda {
-  width: min(260px, calc(100vw - 2 * var(--edge) - 70px - var(--safe-left) - var(--safe-right)));
-  padding: 10px 12px 9px;
+  /* a su derecha, en el teléfono, quedan los botones del zoom */
+  width: min(244px, calc(100vw - 2 * var(--edge) - var(--tap) - 8px - var(--safe-left) - var(--safe-right)));
+  padding: 8px 10px 8px;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   color: var(--ink);
-  font: 500 12.5px/1.35 var(--font);
+  font: 500 0.9rem/1.4 var(--font);
   text-align: left;
 }
 
@@ -720,18 +1038,18 @@ svg {
   flex: 1;
   min-width: 0;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 0.833rem;
 }
 
 /* chevron: abajo para desplegar, arriba para plegar */
 .senal-plegar {
   flex: none;
   align-self: center;
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   margin: 0 2px 0 4px;
-  border-right: 2px solid var(--muted);
-  border-bottom: 2px solid var(--muted);
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
   transform: translateY(-2px) rotate(45deg);
 }
 
@@ -740,7 +1058,7 @@ svg {
 }
 
 .senal-leyenda.plegada {
-  padding: 8px 10px;
+  padding: 5px 9px;
 }
 
 .senal-leyenda.plegada .senal-titulo {
@@ -748,15 +1066,14 @@ svg {
 }
 
 .senal-titulo strong {
-  font-size: 13.5px;
-  font-weight: 750;
+  font-size: 0.967rem;
+  font-weight: 700;
 }
-
 
 .senal-claves {
   display: grid;
   gap: 3px;
-  margin: 0 0 8px;
+  margin: 0 0 7px;
   padding: 0;
   list-style: none;
 }
@@ -767,21 +1084,22 @@ svg {
   gap: 8px;
 }
 
+/* la muestra de cada color, como se ve en el mapa: con su borde blanco */
 .senal-muestra {
   position: relative;
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 26px;
-  height: 8px;
+  width: 24px;
+  height: 7px;
   border-radius: 4px;
   background: var(--c);
   box-shadow: 0 0 0 1.5px #ffffff, 0 0 0 2.5px rgb(22 34 44 / 0.18);
 }
 
 .senal-muestra svg {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   fill: none;
   stroke: #ffffff;
   stroke-width: 2.6;
@@ -804,7 +1122,7 @@ svg {
 }
 
 .senal-cuentas {
-  padding-top: 7px;
+  padding-top: 6px;
   border-top: 1px solid var(--line);
 }
 
@@ -815,7 +1133,7 @@ svg {
 
 .senal-nota {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 0.833rem;
 }
 
 .senal-alerta {
@@ -832,92 +1150,60 @@ svg {
 .senal-conflicto {
   width: 100%;
   margin: 2px 0 0;
-  padding: 5px 7px;
+  padding: 4px 7px;
   border: 1px solid color-mix(in srgb, var(--senal-caida) 55%, transparent);
   border-radius: var(--radius-inner);
-  background: color-mix(in srgb, var(--senal-caida) 9%, transparent);
+  background: color-mix(in srgb, var(--senal-caida) 12%, transparent);
   color: var(--ink);
-  font: 600 11.5px/1.3 var(--font);
+  font: 600 0.833rem/1.3 var(--font);
   text-align: left;
   cursor: pointer;
 }
 
-/* ------------------------------------------------------------- teléfono */
-
-@media (max-width: 640px) {
-  /* coordenadas arriba y botón abajo: así el cartel entra aunque el punto esté cerca del borde */
-  .point {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-  }
-
-  .point button {
-    min-height: 40px;
-  }
-
-  /* la barra de mapas ocupa el borde inferior: escala y fuentes suben */
-  .maplibregl-ctrl-bottom-left,
-  .maplibregl-ctrl-bottom-right {
-    bottom: calc(var(--edge) + var(--tap) + 12px + var(--safe-bottom));
-  }
-
-  .segment span {
-    padding: 0 12px;
-  }
-}
-
-@media (max-width: 360px) {
-  .segment span {
-    padding: 0 9px;
-    font-size: 14px;
-  }
-}
-
 /* ------------------------------------------------------- herramientas */
 
+/* Las herramientas para cargar: una fila debajo de la barra, que se muestra con «Editar red». */
 .tools {
   position: fixed;
   z-index: 2;
-  top: calc(var(--edge) + var(--safe-top) + var(--tap) + 12px);
+  top: calc(var(--tope) + 6px);
   left: calc(var(--edge) + var(--safe-left));
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px;
-  max-height: calc(100vh - 2 * var(--edge) - var(--safe-top) - var(--safe-bottom) - 2 * var(--tap) - 36px);
-  overflow-y: auto;
+  align-items: center;
+  max-width: calc(100vw - 2 * var(--edge) - var(--safe-left) - var(--safe-right));
+  height: var(--herr);
+  padding: 0 4px;
+  overflow-x: auto;
   scrollbar-width: none;
 }
 
 .tool-group {
   display: flex;
-  flex-direction: column;
+  flex: none;
+  align-items: center;
   gap: 2px;
-  padding-top: 4px;
-  border-top: 1px solid var(--line);
+}
+
+.tool-group + .tool-group {
+  margin-left: 4px;
+  padding-left: 4px;
+  border-left: 1px solid var(--line);
 }
 
 .tool {
-  display: grid;
-  justify-items: center;
-  gap: 1px;
-  width: 54px;
-  min-height: var(--tap);
-  padding: 5px 2px 3px;
-  border: 0;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: calc(var(--herr) - 8px);
+  padding: 0 8px 0 6px;
+  border: 1px solid transparent;
   border-radius: var(--radius-inner);
   background: transparent;
   color: var(--ink);
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-  line-height: 1.1;
-}
-
-.tool svg {
-  width: 22px;
-  height: 22px;
+  font-size: 0.933rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .tool:hover {
@@ -925,55 +1211,59 @@ svg {
 }
 
 .tool[aria-pressed='true'] {
-  background: var(--ink);
-  color: var(--paper);
-}
-
-.tool.red-chip {
-  color: var(--ink);
-}
-
-.tool.red-chip span {
-  display: -webkit-box;
-  max-width: 50px;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  text-align: center;
-}
-
-/* con la barra de herramientas, los avisos van a su derecha */
-body:has(#herramientas:not([hidden])) .notice {
-  left: calc(var(--edge) + var(--safe-left) + 74px);
-  width: min(440px, calc(100vw - 2 * var(--edge) - 74px - var(--safe-left) - var(--safe-right)));
+  border-color: var(--acento-borde);
+  background: var(--acento-fondo);
+  color: var(--acento-tinta);
 }
 
 .tools.sin-red .tool-group {
   opacity: 0.45;
 }
 
-.tools.sin-red .tool.red-chip {
-  color: var(--signal);
+/* Con la ficha abierta, las herramientas no se meten debajo de ella: si no entran, se desplazan. */
+@media (min-width: 900px) {
+  body:has(#ficha:not([hidden])) .tools {
+    max-width: calc(100vw - var(--ficha-w) - 3 * var(--edge) - var(--safe-left) - var(--safe-right));
+  }
 }
 
-/* Pantallas bajas (teléfonos chicos, apaisado): la barra se achica para entrar. */
-@media (max-height: 760px) {
-  .tools {
-    gap: 2px;
-    padding: 3px;
+/* ------------------------------------------------------------- teléfono */
+
+/* Pantallas medianas: los botones de la barra quedan solo con su dibujo. */
+@media (max-width: 1080px) {
+  .barra .bt:not(.red-chip) > span {
+    display: none;
   }
 
+  .barra .bt:not(.red-chip) {
+    padding: 0;
+  }
+}
+
+@media (max-width: 899px) {
+  .barra-marca {
+    display: none;
+  }
+
+  /* las herramientas: cada una con el dibujo arriba y el nombre abajo */
   .tool-group {
     gap: 0;
-    padding-top: 2px;
+  }
+
+  .tool-group + .tool-group {
+    margin-left: 2px;
+    padding-left: 2px;
   }
 
   .tool {
-    min-height: 38px;
-    padding: 3px 2px 2px;
-    font-size: 9.5px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    min-width: 36px;
+    height: calc(var(--herr) - 6px);
+    padding: 2px 5px 0;
+    font-size: max(9.5px, 0.72rem);
+    line-height: 1.15;
   }
 
   .tool svg {
@@ -982,13 +1272,139 @@ body:has(#herramientas:not([hidden])) .notice {
   }
 }
 
-@media (max-height: 560px) {
-  .tool span {
+@media (max-width: 640px) {
+  /* En la barra, el nombre de la red ocupa lo que queda; el buscador es un botón más, que
+     se despliega encima de la barra mientras se escribe o hay resultados (search.js). */
+  .red-chip {
+    flex: 1 1 0;
+    max-width: none;
+    justify-content: flex-start;
+  }
+
+  .red-chip > span {
+    flex: 0 1 auto;
+  }
+
+  #ver-toda,
+  .barra-aire {
     display: none;
   }
 
+  .search {
+    flex: none;
+    width: calc(var(--barra) - 10px);
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .search input {
+    width: 0;
+    flex: none;
+    padding: 0;
+    opacity: 0;
+  }
+
+  /* plegado, el botón es todo el buscador (y lleva su borde, como los demás) */
+  .search > button {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-inner);
+    color: var(--ink);
+  }
+
+  .search.abierto {
+    position: absolute;
+    z-index: 2;
+    inset: 4px 5px;
+    width: auto;
+    max-width: none;
+    height: auto;
+    border: 1px solid var(--acento);
+    background: var(--pozo);
+  }
+
+  .search.abierto input {
+    flex: 1;
+    width: auto;
+    padding: 0 2px 0 10px;
+    opacity: 1;
+  }
+
+  .search.abierto > button {
+    width: calc(var(--barra) - 10px);
+    border: 0;
+    color: var(--muted);
+  }
+
+  .search-results {
+    left: -6px;
+    width: calc(100vw - 2 * var(--edge) - var(--safe-left) - var(--safe-right));
+  }
+
+  /* (el nombre de la red aprovecha el lugar de la flecha) */
+  .red-chip .caret {
+    display: none;
+  }
+
+  .red-chip {
+    padding-right: 8px;
+  }
+
+  /* las herramientas: a todo el ancho; los siete tipos de elemento se reparten lo que queda */
+  .tools {
+    right: calc(var(--edge) + var(--safe-right));
+    padding: 0 2px;
+  }
+
+  .tool-group:nth-child(2) {
+    flex: 1 1 auto;
+    justify-content: space-around;
+  }
+
   .tool {
-    min-height: 34px;
+    padding: 2px 2px 0;
+  }
+
+  /* coordenadas arriba y botón abajo: así el cartel entra aunque el punto esté cerca del borde */
+  .point {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .point button {
+    min-height: var(--tap);
+  }
+
+  .notice {
+    width: auto;
+    left: calc(var(--edge) + var(--safe-left));
+    right: calc(var(--edge) + var(--safe-right));
+    transform: none;
+  }
+}
+
+/* Teléfonos angostos: las herramientas se aprietan para entrar las nueve… */
+@media (max-width: 380px) {
+  .tool {
+    min-width: 33px;
+    padding: 2px 0 0;
+  }
+}
+
+/* …y en los muy angostos quedan solo con su dibujo (el nombre lo dice el lector de pantalla). */
+@media (max-width: 340px) {
+  .tool {
+    min-width: 30px;
+  }
+
+  .tool span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -1026,24 +1442,24 @@ body:has(#herramientas:not([hidden])) .notice {
   margin: -29px 0 0 -29px;
 }
 
-/* cartel del modo: abajo, encima de la barra de mapas */
+/* cartel de lo que se está haciendo: abajo, al centro */
 .modo {
   position: fixed;
   z-index: 3;
-  bottom: calc(var(--edge) + var(--tap) + 20px + var(--safe-bottom));
+  bottom: calc(var(--edge) + 4px + var(--safe-bottom));
   left: 50%;
   transform: translateX(-50%);
   width: max-content;
-  max-width: min(660px, calc(100vw - 2 * var(--edge) - var(--safe-left) - var(--safe-right)));
+  max-width: min(620px, calc(100vw - 2 * var(--edge) - var(--safe-left) - var(--safe-right)));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 6px 10px;
-  padding: 8px 12px;
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper);
+  padding: 6px 8px 6px 12px;
+  border-color: var(--inv-linea);
+  background: var(--inv);
+  color: var(--inv-tinta);
 }
 
 .modo p {
@@ -1051,11 +1467,14 @@ body:has(#herramientas:not([hidden])) .notice {
   flex: 1 1 200px;
   min-width: 0;
   text-align: center;
+  text-wrap: pretty;
 }
 
 #modo-botones {
   display: flex;
-  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
 }
 
 #modo-botones:empty {
@@ -1063,18 +1482,27 @@ body:has(#herramientas:not([hidden])) .notice {
 }
 
 .modo button {
-  min-height: 34px;
-  padding: 4px 12px;
-  border: 1px solid var(--paper);
+  min-height: var(--tap);
+  padding: 2px 10px;
+  border: 1px solid var(--inv-linea);
   border-radius: var(--radius-inner);
   background: transparent;
-  color: var(--paper);
-  font-weight: 650;
+  color: inherit;
+  font-weight: 600;
+}
+
+.modo button:hover {
+  background: rgb(255 255 255 / 0.08);
 }
 
 .modo button.primario {
-  background: var(--paper);
-  color: var(--ink);
+  border-color: var(--primario);
+  background: var(--primario);
+  color: var(--primario-tinta);
+}
+
+.modo button.primario:hover {
+  background: var(--primario-sobre);
 }
 
 .modo button:disabled {
@@ -1084,13 +1512,15 @@ body:has(#herramientas:not([hidden])) .notice {
 
 /* ------------------------------------------------------------ la ficha */
 
+/* En pantallas anchas, un panel a la derecha, debajo de la barra; en el teléfono, una hoja
+   que sube desde abajo. */
 .ficha {
   position: fixed;
   z-index: 5;
-  top: calc(var(--edge) + var(--safe-top));
-  right: calc(var(--edge) + var(--safe-right) + var(--tap) + 12px);
-  width: min(380px, calc(100vw - 2 * var(--edge)));
-  max-height: calc(100vh - 2 * var(--edge) - var(--safe-top) - var(--safe-bottom));
+  top: calc(var(--tope) + 6px);
+  right: calc(var(--edge) + var(--safe-right));
+  width: min(var(--ficha-w), calc(100vw - 2 * var(--edge)));
+  max-height: calc(100vh - var(--tope) - 6px - var(--edge) - var(--safe-bottom));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1099,8 +1529,8 @@ body:has(#herramientas:not([hidden])) .notice {
 .ficha-cabecera {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 6px 8px 16px;
+  gap: 6px;
+  padding: 5px 4px 5px 12px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -1110,21 +1540,21 @@ body:has(#herramientas:not([hidden])) .notice {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 3px 8px;
 }
 
 .ficha-titulo strong {
-  font-size: 18px;
+  font-size: 1.133rem;
   font-weight: 700;
   overflow-wrap: anywhere;
 }
 
 .chip {
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: 999px;
   background: var(--paper-dim);
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.833rem;
   font-weight: 650;
   white-space: nowrap;
 }
@@ -1138,37 +1568,44 @@ body:has(#herramientas:not([hidden])) .notice {
   border: 0;
   border-radius: var(--radius-inner);
   background: transparent;
+  color: var(--muted);
 }
 
 .ficha-cerrar:hover {
   background: var(--paper-dim);
+  color: var(--ink);
 }
 
 .ficha-cuerpo {
   overflow-y: auto;
-  padding: 12px 16px 14px;
+  padding: 10px 12px 12px;
   overscroll-behavior: contain;
 }
 
+/* los renglones de texto de una ficha no dejan una palabra sola en el último */
+.ficha-cuerpo p {
+  text-wrap: pretty;
+}
+
 .ficha-sub {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .ficha-form {
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
 
 .campo {
   display: grid;
-  gap: 4px;
+  gap: 3px;
 }
 
 .campo > span {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.867rem;
   font-weight: 650;
 }
 
@@ -1177,10 +1614,10 @@ body:has(#herramientas:not([hidden])) .notice {
 .campo textarea {
   width: 100%;
   min-height: var(--tap);
-  padding: 6px 10px;
-  border: 1px solid var(--line);
+  padding: 3px 8px;
+  border: 1px solid var(--campo);
   border-radius: var(--radius-inner);
-  background: var(--paper);
+  background: var(--pozo);
   color: var(--ink);
   font: inherit;
 }
@@ -1193,25 +1630,27 @@ body:has(#herramientas:not([hidden])) .notice {
 .campo input:focus-visible,
 .campo select:focus-visible,
 .campo textarea:focus-visible {
+  outline: 2px solid var(--acento);
   outline-offset: 0;
 }
 
+/* los botones de una ficha: bajos, de borde fino; el principal, lleno */
 .ficha-acciones {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   margin-top: 4px;
 }
 
 .ficha-acciones button {
   flex: 1 1 auto;
   min-height: var(--tap);
-  padding: 6px 14px;
-  border: 1px solid var(--ink);
+  padding: 2px 10px;
+  border: 1px solid var(--line-fuerte);
   border-radius: var(--radius-inner);
   background: transparent;
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .ficha-acciones button:hover {
@@ -1219,14 +1658,23 @@ body:has(#herramientas:not([hidden])) .notice {
 }
 
 .ficha-acciones button.primario {
-  background: var(--ink);
-  color: var(--paper);
+  border-color: var(--primario);
+  background: var(--primario);
+  color: var(--primario-tinta);
+}
+
+.ficha-acciones button.primario:hover {
+  background: var(--primario-sobre);
 }
 
 .ficha-acciones button.peligro {
-  border-color: var(--signal);
-  background: var(--signal);
-  color: #fff;
+  border-color: color-mix(in srgb, var(--signal) 65%, transparent);
+  background: color-mix(in srgb, var(--signal) 14%, transparent);
+  color: var(--signal);
+}
+
+.ficha-acciones button.peligro:hover {
+  background: color-mix(in srgb, var(--signal) 24%, transparent);
 }
 
 .ficha-acciones button:disabled {
@@ -1236,30 +1684,31 @@ body:has(#herramientas:not([hidden])) .notice {
 
 .ficha-error {
   margin: 0;
-  padding: 8px 10px;
-  border-radius: var(--radius-inner);
-  background: var(--signal);
-  color: #fff;
+  padding: 6px 9px;
+  border-left: 3px solid var(--signal);
+  border-radius: 0 var(--radius-inner) var(--radius-inner) 0;
+  background: color-mix(in srgb, var(--signal) 16%, transparent);
+  color: var(--ink);
   font-weight: 600;
 }
 
 .ficha-datos {
   display: grid;
-  gap: 6px;
-  margin: 0 0 12px;
+  gap: 4px;
+  margin: 0 0 10px;
 }
 
 .ficha-datos .fila {
   display: grid;
-  grid-template-columns: minmax(96px, 36%) 1fr;
+  grid-template-columns: minmax(88px, 35%) 1fr;
   gap: 8px;
-  padding-bottom: 6px;
+  padding-bottom: 4px;
   border-bottom: 1px solid var(--paper-dim);
 }
 
 .ficha-datos dt {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.867rem;
   font-weight: 650;
 }
 
@@ -1271,7 +1720,7 @@ body:has(#herramientas:not([hidden])) .notice {
 }
 
 .ficha-lista ul {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
   padding: 0;
   list-style: none;
 }
@@ -1282,8 +1731,8 @@ body:has(#herramientas:not([hidden])) .notice {
 
 button.enlace {
   width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
+  min-height: var(--tap);
+  padding: 3px 9px;
   border: 1px solid var(--line);
   border-radius: var(--radius-inner);
   background: transparent;
@@ -1292,63 +1741,64 @@ button.enlace {
 }
 
 button.enlace:hover {
+  border-color: var(--line-fuerte);
   background: var(--paper-dim);
 }
 
 .nivel {
   display: inline-block;
   margin-left: 8px;
-  padding: 1px 8px;
+  padding: 0 7px;
   border-radius: 999px;
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 700;
   vertical-align: 1px;
 }
 
 .nivel.bien {
-  background: #d3f0dc;
-  color: #14532d;
+  background: color-mix(in srgb, var(--senal-trafico) 22%, transparent);
+  color: var(--bien);
 }
 
 .nivel.atencion {
-  background: #fdecc8;
-  color: #713f12;
+  background: color-mix(in srgb, var(--senal-luz) 22%, transparent);
+  color: var(--atencion);
 }
 
 .nivel.mal {
-  background: var(--signal);
-  color: #fff;
+  background: color-mix(in srgb, var(--senal-caida) 24%, transparent);
+  color: var(--mal);
 }
 
 .ficha-acciones-chicas {
-  margin: -6px 0 12px;
+  margin: -4px 0 10px;
 }
 
 .ficha-renombrar {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .ficha-firma {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   line-height: 1.35;
 }
 
 .ficha-confirmar {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--signal);
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--signal) 65%, transparent);
   border-radius: var(--radius-inner);
 }
 
 .ficha-confirmar p {
-  margin: 0 0 8px;
+  margin: 0 0 6px;
   font-weight: 600;
 }
 
 .ficha-opciones {
-  margin: 0 0 14px;
+  margin: 0 0 12px;
   padding: 0;
   list-style: none;
 }
@@ -1356,10 +1806,10 @@ button.enlace:hover {
 .opcion {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 10px;
+  gap: 9px;
   align-items: center;
   min-height: var(--tap);
-  padding: 6px 8px;
+  padding: 4px 8px;
   border-radius: var(--radius-inner);
   cursor: pointer;
 }
@@ -1369,10 +1819,10 @@ button.enlace:hover {
 }
 
 .opcion input {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   margin: 0;
-  accent-color: var(--ink);
+  accent-color: var(--primario);
 }
 
 .opcion strong {
@@ -1383,7 +1833,7 @@ button.enlace:hover {
 .opcion small {
   display: block;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
 }
 
 /* --------------------------------------------------------------- toast */
@@ -1392,22 +1842,22 @@ button.enlace:hover {
   position: fixed;
   z-index: 8;
   left: 50%;
-  bottom: calc(var(--edge) + var(--tap) + 20px + var(--safe-bottom));
+  bottom: calc(var(--edge) + 4px + var(--safe-bottom));
   transition: bottom 0.15s;
   transform: translateX(-50%);
   max-width: calc(100vw - 2 * var(--edge));
   width: max-content;
-  padding: 8px 16px;
-  border-radius: 18px;
-  background: var(--ink);
-  color: var(--paper);
+  padding: 5px 12px;
+  border: 1px solid var(--inv-linea);
+  border-radius: 999px;
+  background: var(--inv);
+  color: var(--inv-tinta);
   box-shadow: var(--shadow);
   font-weight: 650;
   text-align: center;
   text-wrap: balance;
   pointer-events: none;
 }
-
 
 /* ----------------------------------------------- teléfono (herramientas) */
 
@@ -1425,61 +1875,51 @@ button.enlace:hover {
   }
 
   .ficha-cuerpo {
-    padding-bottom: calc(14px + var(--safe-bottom));
+    padding-bottom: calc(12px + var(--safe-bottom));
   }
 
   .ficha-cabecera::before {
     content: '';
     position: absolute;
-    top: 5px;
+    top: 4px;
     left: 50%;
-    width: 36px;
-    height: 4px;
+    width: 32px;
+    height: 3px;
     border-radius: 2px;
-    background: var(--line);
+    background: var(--line-fuerte);
     transform: translateX(-50%);
   }
 
   .ficha-cabecera {
     position: relative;
-    padding-top: 14px;
+    padding-top: 11px;
   }
 }
 
 @media (max-width: 640px) {
-  .tool {
-    width: 50px;
-    font-size: 10px;
-  }
-
-  .tool.red-chip span {
-    max-width: 46px;
+  /* el cartel y el aviso breve: encima de la escala y de las fuentes del mapa */
+  .modo,
+  .toast {
+    bottom: calc(var(--edge) + 28px + var(--safe-bottom));
   }
 
   .modo {
-    bottom: calc(var(--edge) + var(--tap) + 12px + var(--safe-bottom));
-    padding: 7px 10px;
-    font-size: 14px;
+    padding: 6px 8px;
   }
-
-  .toast {
-    bottom: calc(var(--edge) + var(--tap) + 12px + var(--safe-bottom));
-  }
-
 }
 
 /* ---------------------------------------------------- fibras en la ficha */
 
-/* Punto de color de una fibra o de un tubo. Lo único de color en la carta son
-   las fibras: el resto sigue siendo tinta sobre papel. */
+/* Punto de color de una fibra o de un tubo. Lo único de color pleno en la carta son
+   las fibras y los tubos: el resto no compite con ellos. */
 .punto {
   --brillo: radial-gradient(circle at 33% 28%, rgb(255 255 255 / 0.9) 0 12%, rgb(255 255 255 / 0) 46%),
     radial-gradient(circle at 50% 42%, rgb(0 0 0 / 0) 52%, rgb(0 0 0 / 0.3) 100%);
   display: inline-block;
   flex: none;
-  width: 15px;
-  height: 15px;
-  border: 1px solid rgb(0 0 0 / 0.45);
+  width: var(--punto);
+  height: var(--punto);
+  border: 1px solid rgb(255 255 255 / 0.38);
   border-radius: 50%;
   background: var(--brillo), var(--c, var(--paper));
   box-shadow: 0 1px 1.5px rgb(0 0 0 / 0.3);
@@ -1495,20 +1935,18 @@ button.enlace:hover {
     var(--m, #1c1c1c) 60% 78%, rgb(0 0 0 / 0) 78%), var(--c);
 }
 
-@media (prefers-color-scheme: dark) {
-  .punto {
-    border-color: rgb(255 255 255 / 0.38);
-  }
+:root[data-tema='claro'] .punto {
+  border-color: rgb(0 0 0 / 0.45);
 }
 
 .tubo-color,
 .tubo-muestra {
   display: inline-block;
   flex: none;
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid var(--muted);
-  border-radius: 4px;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--muted);
+  border-radius: 3px;
   background: var(--c);
 }
 
@@ -1526,13 +1964,13 @@ button.enlace:hover {
 }
 
 .ficha-fibras {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
 }
 
 .fibras-tubo {
   display: grid;
   gap: 2px;
-  padding: 4px 0;
+  padding: 3px 0;
   border-top: 1px solid var(--paper-dim);
 }
 
@@ -1540,7 +1978,7 @@ button.enlace:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 700;
 }
 
@@ -1554,20 +1992,20 @@ button.enlace:hover {
   display: grid;
   justify-items: center;
   gap: 1px;
-  width: 25px;
-  padding: 3px 0 2px;
+  width: 23px;
+  padding: 2px 0 1px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: max(10px, 0.7rem);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
 .fibra-chip .punto {
-  width: 14px;
-  height: 14px;
+  width: calc(var(--punto) - 1px);
+  height: calc(var(--punto) - 1px);
 }
 
 .fibra-chip.usada {
@@ -1587,12 +2025,12 @@ button.enlace:hover {
 
 .fibra-chip[aria-pressed='true'] {
   background: var(--paper-dim);
-  box-shadow: inset 0 0 0 2px var(--signal);
+  box-shadow: inset 0 0 0 1.5px var(--signal);
 }
 
 .fibras-detalle {
-  margin-top: 8px;
-  padding: 8px 10px;
+  margin-top: 6px;
+  padding: 6px 9px;
   border-radius: var(--radius-inner);
   background: var(--paper-dim);
 }
@@ -1604,25 +2042,25 @@ button.enlace:hover {
 .fibras-detalle ul {
   margin: 0 0 8px;
   padding-left: 18px;
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .ficha-conexion {
-  margin: 0 0 12px;
-  padding: 10px 12px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
   border-radius: var(--radius-inner);
   background: var(--paper-dim);
 }
 
 .ficha-conexion p {
-  margin: 0 0 6px;
+  margin: 0 0 4px;
 }
 
 /* -------------------------------------- Wispro y el panel de la OLT */
 
 .integ {
-  margin: 0 0 14px;
-  padding-top: 12px;
+  margin: 0 0 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--line);
 }
 
@@ -1636,21 +2074,21 @@ button.enlace:hover {
 
 .integ-cab h3 {
   margin: 0;
-  font-size: 15.5px;
-  font-weight: 750;
+  font-size: 1.033rem;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
 button.integ-mini {
   flex: none;
-  min-height: 34px;
-  padding: 2px 12px;
-  border: 1px solid var(--line);
+  min-height: var(--tap-s);
+  padding: 1px 9px;
+  border: 1px solid var(--line-fuerte);
   border-radius: var(--radius-inner);
   background: transparent;
   color: var(--ink);
-  font-size: 13px;
-  font-weight: 650;
+  font-size: 0.867rem;
+  font-weight: 600;
 }
 
 button.integ-mini:hover {
@@ -1658,8 +2096,8 @@ button.integ-mini:hover {
 }
 
 .integ-medida {
-  margin: 8px 0 10px;
-  padding: 10px 12px;
+  margin: 6px 0 8px;
+  padding: 8px 10px;
   border-radius: var(--radius-inner);
   background: var(--paper-dim);
 }
@@ -1676,8 +2114,8 @@ button.integ-mini:hover {
 }
 
 .integ-valor strong {
-  font-size: 24px;
-  font-weight: 750;
+  font-size: 1.6rem;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
 }
@@ -1692,7 +2130,7 @@ button.integ-mini:hover {
 
 .integ-comparacion {
   margin-top: 4px !important;
-  font-size: 13.5px;
+  font-size: 0.9rem;
   font-weight: 600;
 }
 
@@ -1706,11 +2144,11 @@ button.integ-mini:hover {
 }
 
 .integ-avisos li {
-  padding: 6px 10px;
+  padding: 5px 9px;
   border-left: 3px solid var(--signal);
   border-radius: 0 var(--radius-inner) var(--radius-inner) 0;
   background: color-mix(in srgb, var(--signal) 11%, transparent);
-  font-size: 13.5px;
+  font-size: 0.9rem;
   line-height: 1.35;
   text-wrap: pretty;
 }
@@ -1718,25 +2156,25 @@ button.integ-mini:hover {
 /* un aviso suelto en una ficha (dónde buscar el corte de un puerto PON) */
 .ficha-aviso {
   margin: 0 0 10px;
-  padding: 6px 10px;
+  padding: 5px 9px;
   border-left: 3px solid var(--signal);
   border-radius: 0 var(--radius-inner) var(--radius-inner) 0;
   background: color-mix(in srgb, var(--signal) 11%, transparent);
-  font-size: 13.5px;
+  font-size: 0.9rem;
   line-height: 1.35;
   text-wrap: pretty;
 }
 
 .integ-avisos li.bien {
-  border-left-color: #2b9a43;
-  background: color-mix(in srgb, #2b9a43 12%, transparent);
+  border-left-color: var(--senal-trafico);
+  background: color-mix(in srgb, var(--senal-trafico) 14%, transparent);
 }
 
 .integ-errores li,
 .integ-error {
   margin: 0;
   color: var(--signal);
-  font-size: 13px;
+  font-size: 0.867rem;
   font-weight: 650;
 }
 
@@ -1751,7 +2189,7 @@ button.integ-mini:hover {
 }
 
 .integ-contrato {
-  padding: 8px 0;
+  padding: 6px 0;
   border-bottom: 1px solid var(--paper-dim);
 }
 
@@ -1797,12 +2235,12 @@ button.integ-mini:hover {
 .integ-sub {
   margin-top: 3px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
 }
 
 .integ-sub small {
   margin-left: auto;
-  font-size: 12px;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -1815,7 +2253,7 @@ button.integ-mini:hover {
 }
 
 button.integ-enlace {
-  min-height: 30px;
+  min-height: var(--tap-s);
   padding: 0;
   border: 0;
   background: none;
@@ -1824,7 +2262,7 @@ button.integ-enlace {
   font-weight: 600;
   text-align: left;
   text-decoration: underline;
-  text-decoration-color: var(--line);
+  text-decoration-color: var(--line-fuerte);
   text-underline-offset: 3px;
 }
 
@@ -1915,8 +2353,8 @@ button.integ-enlace:hover {
   justify-content: space-between;
   gap: 6px 10px;
   margin: 8px 0 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
+  padding: 6px 9px;
+  border: 1px solid var(--line-fuerte);
   border-radius: var(--radius-inner);
 }
 
@@ -1924,7 +2362,7 @@ button.integ-enlace:hover {
   flex: 1 1 14em;
   min-width: 0;
   margin: 0;
-  font-size: 13.5px;
+  font-size: 0.9rem;
   font-weight: 600;
 }
 
@@ -1958,7 +2396,7 @@ button.integ-enlace:hover {
   align-items: center;
   justify-content: space-between;
   gap: 4px 8px;
-  font-size: 13px;
+  font-size: 0.867rem;
   overflow-wrap: anywhere;
 }
 
@@ -1977,12 +2415,13 @@ button.integ-enlace:hover {
 
 .integ-candidatas button.enlace small {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 500;
 }
 
 .integ-candidatas button[aria-pressed='true'] {
-  border-color: var(--ink);
+  border-color: var(--acento-borde);
+  background: var(--acento-fondo);
 }
 
 .integ-datos {
@@ -1991,7 +2430,7 @@ button.integ-enlace:hover {
 
 .integ-historia {
   margin: 0 0 10px;
-  font-size: 13.5px;
+  font-size: 0.9rem;
   line-height: 1.4;
 }
 
@@ -1999,18 +2438,18 @@ button.integ-enlace:hover {
 
 .ficha-usuarios-acceso {
   margin: 4px 0 0;
-  padding-top: 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--line);
 }
 
 .usuarios-lista {
-  margin: 0 0 16px;
+  margin: 0 0 12px;
   padding: 0;
   list-style: none;
 }
 
 .usuarios-item {
-  padding: 10px 0 8px;
+  padding: 8px 0 7px;
   border-top: 1px solid var(--line);
 }
 
@@ -2021,19 +2460,19 @@ button.integ-enlace:hover {
 .usuarios-acciones {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 8px 0 0;
+  gap: 5px;
+  margin: 6px 0 0;
 }
 
 .usuarios-acciones button {
-  min-height: 36px;
-  padding: 4px 12px;
-  border: 1px solid var(--line);
+  min-height: var(--tap-s);
+  padding: 1px 9px;
+  border: 1px solid var(--line-fuerte);
   border-radius: var(--radius-inner);
   background: transparent;
   color: var(--ink);
-  font-size: 14px;
-  font-weight: 650;
+  font-size: 0.933rem;
+  font-weight: 600;
 }
 
 .usuarios-acciones button:hover {
@@ -2045,17 +2484,17 @@ button.integ-enlace:hover {
   align-items: center;
   gap: 8px;
   margin: 0 0 2px;
-  font-size: 15.5px;
+  font-size: 1.033rem;
 }
 
 .usuarios-ultimo {
-  font-size: 12.5px;
+  font-size: 0.833rem;
 }
 
 .usuarios-zona:not(:empty) {
-  margin: 8px 0 4px;
-  padding: 10px 12px 4px;
-  border-left: 3px solid var(--ink);
+  margin: 6px 0 4px;
+  padding: 8px 10px 4px;
+  border-left: 3px solid var(--acento);
   border-radius: 0 var(--radius-inner) var(--radius-inner) 0;
   background: var(--paper-dim);
 }
@@ -2065,18 +2504,18 @@ button.integ-enlace:hover {
 }
 
 .usuarios-nuevo {
-  padding-top: 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--line);
 }
 
 .usuarios-nuevo h3 {
-  margin: 0 0 8px;
-  font-size: 15.5px;
-  font-weight: 750;
+  margin: 0 0 6px;
+  font-size: 1.033rem;
+  font-weight: 700;
 }
 
 .usuarios-permisos {
-  margin: 0 0 12px;
+  margin: 0 0 10px;
 }
 
 .usuarios-permisos > .opcion,
@@ -2091,7 +2530,7 @@ button.integ-enlace:hover {
 }
 
 .usuarios-redes .opcion {
-  min-height: 36px;
+  min-height: var(--tap);
   padding-top: 2px;
   padding-bottom: 2px;
 }
@@ -2099,8 +2538,8 @@ button.integ-enlace:hover {
 /* ------------------------------------------------- traer de Wispro */
 
 .importar-acceso {
-  margin: 4px 0 14px;
-  padding-top: 12px;
+  margin: 4px 0 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--line);
 }
 
@@ -2109,15 +2548,15 @@ button.integ-enlace:hover {
 }
 
 .importar-bloque {
-  margin: 0 0 14px;
-  padding-top: 10px;
+  margin: 0 0 12px;
+  padding-top: 8px;
   border-top: 1px solid var(--line);
 }
 
 .importar-bloque h3 {
   margin: 0 0 4px;
-  font-size: 15.5px;
-  font-weight: 750;
+  font-size: 1.033rem;
+  font-weight: 700;
 }
 
 .importar-bloque .opcion {
@@ -2130,8 +2569,8 @@ button.integ-enlace:hover {
 
 /* NAPs de Wispro que pueden ser una caja del mapa sin vincular: hay que decidir. */
 .importar-dudosas {
-  margin: 8px 0 4px;
-  padding: 8px 10px 4px;
+  margin: 6px 0 4px;
+  padding: 6px 9px 4px;
   border-left: 3px solid var(--signal);
   border-radius: 0 var(--radius-inner) var(--radius-inner) 0;
   background: color-mix(in srgb, var(--signal) 8%, transparent);
@@ -2140,7 +2579,7 @@ button.integ-enlace:hover {
 .importar-bloque .importar-dudosas > .ficha-sub {
   margin: 0 0 4px;
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: 0.9rem;
   line-height: 1.35;
   text-wrap: pretty;
 }
@@ -2151,7 +2590,7 @@ button.integ-enlace:hover {
 
 .importar-dudosa > p {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 0.9rem;
   font-weight: 650;
   overflow-wrap: anywhere;
 }
@@ -2160,18 +2599,18 @@ button.integ-enlace:hover {
 .importar-en-mapa {
   margin: -2px 0 8px 38px;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: 0.9rem;
   overflow-wrap: anywhere;
 }
 
 .importar-omitidos {
   margin: 6px 0 0;
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .importar-omitidos summary {
-  min-height: 32px;
-  padding: 6px 0;
+  min-height: var(--tap-s);
+  padding: 3px 0;
   font-weight: 600;
   cursor: pointer;
 }
@@ -2191,33 +2630,33 @@ button.integ-enlace:hover {
 
 .recorrido {
   position: relative;
-  margin: 0 0 12px;
-  padding: 0 0 0 22px;
+  margin: 0 0 10px;
+  padding: 0 0 0 20px;
   list-style: none;
 }
 
 .recorrido::before {
   content: '';
   position: absolute;
-  top: 10px;
+  top: 9px;
   bottom: 12px;
-  left: 7px;
+  left: 6px;
   width: 2px;
   background: var(--line);
 }
 
 .rec-paso {
   position: relative;
-  padding: 3px 0 9px;
+  padding: 3px 0 7px;
 }
 
 .rec-paso::before {
   content: '';
   position: absolute;
-  top: 7px;
-  left: -20px;
-  width: 12px;
-  height: 12px;
+  top: 6px;
+  left: -19px;
+  width: 11px;
+  height: 11px;
   border: 2px solid var(--ink);
   border-radius: 50%;
   background: var(--paper);
@@ -2232,15 +2671,15 @@ button.integ-enlace:hover {
 .rec-paso small {
   display: block;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   overflow-wrap: anywhere;
 }
 
 /* cada tramo, del color de su fibra con el de su tubo alrededor */
 .rec-tramo::before {
-  left: -17px;
-  width: 6px;
-  height: 18px;
+  left: -16px;
+  width: 5px;
+  height: 16px;
   border: 0;
   border-radius: 3px;
   background: var(--c, var(--signal));
@@ -2252,8 +2691,8 @@ button.integ-enlace:hover {
 }
 
 .rec-paso strong .punto {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   margin-right: 6px;
   vertical-align: -1px;
 }
@@ -2270,9 +2709,9 @@ button.integ-enlace:hover {
 }
 
 .ficha-nota {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   text-wrap: pretty;
 }
 
@@ -2296,9 +2735,9 @@ button.integ-enlace:hover {
   z-index: 7;
   inset: 0;
   display: grid;
-  padding: calc(var(--edge) + var(--safe-top)) calc(var(--edge) + var(--safe-right))
-    calc(var(--edge) + var(--safe-bottom)) calc(var(--edge) + var(--safe-left));
-  background: rgb(16 24 30 / 0.42);
+  padding: calc(14px + var(--safe-top)) calc(14px + var(--safe-right))
+    calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left));
+  background: rgb(4 9 16 / 0.6);
 }
 
 .carta-panel {
@@ -2320,8 +2759,8 @@ button.integ-enlace:hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 4px 12px;
-  padding: 10px 8px 10px 16px;
+  gap: 3px 10px;
+  padding: 7px 6px 7px 12px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -2329,20 +2768,20 @@ button.integ-enlace:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 10px;
+  gap: 0 8px;
   min-width: 0;
 }
 
 .carta-titulo small {
   width: 100%;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 650;
 }
 
 .carta-titulo strong {
-  font-size: 20px;
-  font-weight: 750;
+  font-size: 1.267rem;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
@@ -2350,7 +2789,7 @@ button.integ-enlace:hover {
   grid-column: 1 / -1;
   margin: 0;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: 0.9rem;
   text-wrap: pretty;
 }
 
@@ -2358,20 +2797,20 @@ button.integ-enlace:hover {
   grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  padding-top: 4px;
+  gap: 5px;
+  padding-top: 3px;
 }
 
 .carta-herr button,
 .carta-cercanos button,
 .carta-vacia button {
-  min-height: 36px;
-  padding: 4px 12px;
-  border: 1px solid var(--ink);
+  min-height: var(--tap);
+  padding: 2px 10px;
+  border: 1px solid var(--line-fuerte);
   border-radius: var(--radius-inner);
   background: transparent;
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .carta-herr button:hover,
@@ -2380,8 +2819,10 @@ button.integ-enlace:hover {
 }
 
 .carta-herr button[aria-pressed='true'] {
-  background: var(--ink);
-  color: var(--paper);
+  position: relative;
+  border-color: var(--acento-borde);
+  background: var(--acento-fondo);
+  color: var(--acento-tinta);
 }
 
 /* Columnas | Libre: dos botones pegados */
@@ -2407,7 +2848,7 @@ button.integ-enlace:hover {
   grid-column: 1;
   min-height: 0;
   overflow: auto;
-  padding: 14px 16px 28px;
+  padding: 12px 12px 24px;
   overscroll-behavior: contain;
 }
 
@@ -2419,7 +2860,7 @@ button.integ-enlace:hover {
    desplaza; el zoom con dos dedos lo hace la carta (no el navegador con toda la página).
    Abajo queda lugar para que los botones de zoom no tapen lo último. */
 .carta-cuerpo.carta-bandeja {
-  padding-bottom: 68px;
+  padding-bottom: 58px;
   background: var(--bandeja);
   touch-action: pan-x pan-y;
 }
@@ -2440,27 +2881,27 @@ button.integ-enlace:hover {
   position: relative;
   display: grid;
   /* los cables a los costados (hasta 360 px); el medio, para las líneas y los equipos */
-  grid-template-columns: minmax(0, 360px) minmax(52px, 1fr) minmax(0, 360px);
+  grid-template-columns: minmax(0, 320px) minmax(52px, 1fr) minmax(0, 320px);
   align-items: start;
   gap: 0 6px;
   padding: 2px 8px;
 }
 
 .carta-diagrama.con-equipos {
-  grid-template-columns: minmax(0, 340px) minmax(96px, 1fr) minmax(0, 340px);
+  grid-template-columns: minmax(0, 300px) minmax(96px, 1fr) minmax(0, 300px);
 }
 
 .carta-col {
   position: relative;
   z-index: 1;
   display: grid;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
 }
 
 .carta-medio {
   justify-items: center;
-  padding-top: 34px;
+  padding-top: 28px;
 }
 
 /* ---- las líneas: fibras con volumen */
@@ -2482,23 +2923,23 @@ button.integ-enlace:hover {
 
 .carta-lineas .hebra-borde {
   stroke: var(--hebra-borde);
-  stroke-width: 5.6;
+  stroke-width: 4.8;
 }
 
 .carta-lineas .hebra {
   stroke: var(--c);
-  stroke-width: 3.4;
+  stroke-width: 2.9;
   stroke-linecap: butt;
 }
 
 .carta-lineas .hebra-luz {
   stroke: rgb(255 255 255 / 0.55);
-  stroke-width: 1;
+  stroke-width: 0.9;
 }
 
 .carta-lineas .hebra-marca {
   stroke: var(--signal);
-  stroke-width: 12;
+  stroke-width: 10;
   opacity: 0.5;
 }
 
@@ -2506,7 +2947,7 @@ button.integ-enlace:hover {
 .carta-lineas .senal-brillo {
   fill: none;
   stroke: var(--luz-c);
-  stroke-width: 9;
+  stroke-width: 8;
   stroke-linecap: round;
   opacity: 0.42;
 }
@@ -2519,17 +2960,17 @@ button.integ-enlace:hover {
 .fibra.luz .punto,
 .puerto.luz .punto,
 .fibra-chip.luz .punto {
-  box-shadow: 0 0 0 1.5px var(--paper), 0 0 0 3.5px var(--luz-c), 0 0 7px 3px color-mix(in srgb, var(--luz-c) 55%, transparent);
+  box-shadow: 0 0 0 1.5px var(--paper), 0 0 0 3px var(--luz-c), 0 0 6px 2px color-mix(in srgb, var(--luz-c) 55%, transparent);
 }
 
 .luz-dato {
   flex: none;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: 3px;
   background: color-mix(in srgb, var(--luz-c) 16%, transparent);
   color: color-mix(in srgb, var(--luz-c) 72%, var(--ink));
-  font-size: 11px;
-  font-weight: 750;
+  font-size: max(10px, 0.733rem);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
   white-space: nowrap;
@@ -2551,11 +2992,11 @@ button.integ-enlace:hover {
 .lectura-dato {
   flex: none;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: 3px;
   background: color-mix(in srgb, var(--nivel) 42%, transparent);
   color: #ffffff;
-  font-size: 11px;
-  font-weight: 750;
+  font-size: max(10px, 0.733rem);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
   white-space: nowrap;
@@ -2578,12 +3019,12 @@ button.integ-enlace:hover {
 
 /* la placa vinculada lleva una línea de color arriba: verde con lectura, gris sin ella */
 .equipo.olt.vinculada .equipo-tapa {
-  box-shadow: inset 0 3px 0 var(--senal-trafico);
-  border-radius: 9px 9px 0 0;
+  box-shadow: inset 0 2px 0 var(--senal-trafico);
+  border-radius: 5px 5px 0 0;
 }
 
 .equipo.olt.vinculada.sin-lectura .equipo-tapa {
-  box-shadow: inset 0 3px 0 var(--nivel-ninguno);
+  box-shadow: inset 0 2px 0 var(--nivel-ninguno);
 }
 
 /* protector de empalme: tubo transparente con su varilla de acero */
@@ -2615,7 +3056,7 @@ button.integ-enlace:hover {
 .carta-lineas .paso-borde {
   stroke: var(--hebra-borde);
   stroke-width: 3.2;
-  opacity: 0.32;
+  opacity: 0.8;
 }
 
 .carta-lineas .paso {
@@ -2628,7 +3069,7 @@ button.integ-enlace:hover {
 .carta-lineas .banda-borde {
   stroke: var(--hebra-borde);
   stroke-width: 12;
-  opacity: 0.22;
+  opacity: 0.6;
 }
 
 .carta-lineas .banda {
@@ -2637,15 +3078,14 @@ button.integ-enlace:hover {
   opacity: 0.55;
 }
 
-@media (prefers-color-scheme: dark) {
-  /* sobre la bandeja oscura, el borde claro deja ver la fibra negra */
-  .carta-lineas .paso-borde {
-    opacity: 0.8;
-  }
+/* (sobre la bandeja oscura, el borde claro deja ver la fibra negra: por eso va más marcado
+   que en el aspecto claro) */
+:root[data-tema='claro'] .carta-lineas .paso-borde {
+  opacity: 0.32;
+}
 
-  .carta-lineas .banda-borde {
-    opacity: 0.6;
-  }
+:root[data-tema='claro'] .carta-lineas .banda-borde {
+  opacity: 0.22;
 }
 
 /* ---- un cable: chaqueta, tubos y fibras */
@@ -2653,13 +3093,13 @@ button.integ-enlace:hover {
 .punta {
   position: relative;
   min-width: 0;
-  border-radius: 10px;
+  border-radius: 6px;
   background: var(--paper);
-  box-shadow: var(--sombra-bloque);
+  box-shadow: 0 0 0 1px var(--line), var(--sombra-bloque);
 }
 
 .punta.marcada {
-  box-shadow: 0 0 0 3px var(--signal), var(--sombra-bloque);
+  box-shadow: 0 0 0 2px var(--signal), var(--sombra-bloque);
 }
 
 /* la chaqueta, con la raya del tipo de cable arriba */
@@ -2667,8 +3107,8 @@ button.integ-enlace:hover {
   position: relative;
   display: flex;
   align-items: stretch;
-  border-top: 4px solid var(--tipo);
-  border-radius: 10px 10px 0 0;
+  border-top: 3px solid var(--tipo);
+  border-radius: 6px 6px 0 0;
   background: linear-gradient(180deg, var(--chaqueta-luz) 0%, var(--chaqueta) 52%, #05080a 100%);
   color: #f3f6f4;
 }
@@ -2681,26 +3121,26 @@ button.integ-enlace:hover {
 .punta-chaqueta::before {
   content: '';
   position: absolute;
-  top: 9px;
-  left: -12px;
-  width: 14px;
-  height: 22px;
-  border-radius: 10px 0 0 10px;
+  top: 6px;
+  left: -10px;
+  width: 12px;
+  height: 18px;
+  border-radius: 8px 0 0 8px;
   background: linear-gradient(180deg, var(--chaqueta-luz) 0%, var(--chaqueta) 52%, #05080a 100%);
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.35);
 }
 
 .punta.der .punta-chaqueta::before {
   left: auto;
-  right: -12px;
-  border-radius: 0 10px 10px 0;
+  right: -10px;
+  border-radius: 0 8px 8px 0;
 }
 
 .punta-cab {
   display: grid;
   flex: 1;
   min-width: 0;
-  padding: 7px 8px 8px 2px;
+  padding: 5px 8px 6px 2px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -2710,7 +3150,7 @@ button.integ-enlace:hover {
 
 .punta.der .punta-cab {
   justify-items: end;
-  padding: 7px 2px 8px 8px;
+  padding: 5px 2px 6px 8px;
   text-align: right;
 }
 
@@ -2721,20 +3161,20 @@ button.integ-enlace:hover {
 
 .punta-cab strong {
   color: #fff;
-  font-size: 15.5px;
-  font-weight: 750;
+  font-size: 1.033rem;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
 .punta-cab span {
   color: rgb(255 255 255 / 0.8);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 650;
 }
 
 .punta-cab small {
   color: rgb(255 255 255 / 0.72);
-  font-size: 12px;
+  font-size: 0.8rem;
   overflow-wrap: anywhere;
 }
 
@@ -2743,11 +3183,11 @@ button.integ-enlace:hover {
   display: grid;
   flex: none;
   place-items: center;
-  width: 28px;
-  min-height: 36px;
+  width: calc(var(--fila) - 2px);
+  min-height: calc(var(--fila) + 8px);
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
   color: rgb(255 255 255 / 0.62);
   cursor: grab;
@@ -2755,8 +3195,8 @@ button.integ-enlace:hover {
 }
 
 .asa svg {
-  width: 10px;
-  height: 18px;
+  width: 9px;
+  height: 16px;
   fill: currentColor;
   stroke: none;
 }
@@ -2768,8 +3208,8 @@ button.integ-enlace:hover {
 .punta-tubos {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
-  padding: 7px 6px 9px;
+  gap: 4px;
+  padding: 5px 5px 7px;
 }
 
 /* un tubo: un cilindro de su color, con su nombre encima */
@@ -2779,17 +3219,17 @@ button.integ-enlace:hover {
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 30px;
-  padding: 3px 12px;
+  min-height: var(--fila);
+  padding: 2px 10px;
   border: 1px solid rgb(0 0 0 / 0.3);
-  border-radius: 15px;
+  border-radius: 999px;
   background:
     linear-gradient(180deg, rgb(255 255 255 / 0.55) 0%, rgb(255 255 255 / 0.12) 30%, rgb(255 255 255 / 0) 46%,
       rgb(0 0 0 / 0.06) 70%, rgb(0 0 0 / 0.3) 100%),
     var(--c);
   color: var(--t, var(--ink));
-  font-size: 13px;
-  font-weight: 750;
+  font-size: 0.867rem;
+  font-weight: 700;
   text-align: left;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.25);
 }
@@ -2814,7 +3254,7 @@ button.integ-enlace:hover {
   margin-left: auto;
   overflow: hidden;
   color: inherit;
-  font-size: 11.5px;
+  font-size: max(10px, 0.767rem);
   font-weight: 650;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2838,11 +3278,11 @@ button.integ-enlace:hover {
 /* plegado: una flecha dice que se abre */
 .tubo-cab::after {
   content: '';
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   margin-left: 2px;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
   transform: rotate(45deg) translate(-2px, -2px);
   opacity: 0.8;
 }
@@ -2876,19 +3316,19 @@ button.integ-enlace:hover {
 
 /* las fibras salen de su tubo: una línea de su color las acompaña */
 .fibras {
-  margin: 3px 0 0 14px;
+  margin: 2px 0 0 12px;
   padding: 0;
-  border-left: 3px solid var(--c);
-  border-radius: 0 0 0 6px;
+  border-left: 2px solid var(--c);
+  border-radius: 0 0 0 4px;
   box-shadow: -1px 0 0 rgb(0 0 0 / 0.18);
   list-style: none;
 }
 
 .punta.der .fibras {
-  margin: 3px 14px 0 0;
-  border-right: 3px solid var(--c);
+  margin: 2px 12px 0 0;
+  border-right: 2px solid var(--c);
   border-left: 0;
-  border-radius: 0 0 6px;
+  border-radius: 0 0 4px;
   box-shadow: 1px 0 0 rgb(0 0 0 / 0.18);
 }
 
@@ -2904,17 +3344,17 @@ button.integ-enlace:hover {
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 30px;
-  padding: 2px 0 2px 7px;
+  min-height: var(--fila);
+  padding: 1px 0 1px 7px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
 
 .punta.der .fibra {
-  padding: 2px 7px 2px 0;
+  padding: 1px 7px 1px 0;
 }
 
 .fibra:hover,
@@ -2924,8 +3364,8 @@ button.integ-enlace:hover {
 
 .fibra .num {
   min-width: 1.7em;
-  font-size: 13.5px;
-  font-weight: 750;
+  font-size: 0.9rem;
+  font-weight: 700;
 }
 
 .fibra .color-nombre {
@@ -2933,19 +3373,19 @@ button.integ-enlace:hover {
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 /* el punto de cada fibra queda sobre el borde del cable, donde llega la línea */
 .punta.izq .fibra .punto {
-  margin-right: -13px;
+  margin-right: calc(2px - var(--punto));
 }
 
 .punta.der .fibra .punto {
   order: -1;
-  margin-left: -13px;
+  margin-left: calc(2px - var(--punto));
 }
 
 .fibra.paso .num {
@@ -2961,22 +3401,22 @@ button.integ-enlace:hover {
 .fibra.elegida,
 .puerto.elegida {
   background: var(--paper-dim);
-  box-shadow: inset 0 0 0 2px var(--signal);
+  box-shadow: inset 0 0 0 1.5px var(--signal);
 }
 
 .fibra.elegida .punto,
 .puerto.elegida .punto {
-  box-shadow: 0 0 0 2px var(--paper), 0 0 0 4.5px var(--signal);
+  box-shadow: 0 0 0 1.5px var(--paper), 0 0 0 3.5px var(--signal);
 }
 
 /* ---- splitters y OLT: cajas con sus puertos sobre el borde */
 
 .equipo {
   position: relative;
-  width: min(100%, 190px);
+  width: min(100%, 184px);
   min-width: 0;
   border: 1px solid rgb(0 0 0 / 0.22);
-  border-radius: 10px;
+  border-radius: 6px;
   background: linear-gradient(180deg, var(--caja-luz) 0%, var(--caja) 60%, var(--caja-sombra) 100%);
   box-shadow: var(--sombra-bloque);
 }
@@ -2986,7 +3426,7 @@ button.integ-enlace:hover {
 }
 
 .equipo.marcada {
-  box-shadow: 0 0 0 3px var(--signal), var(--sombra-bloque);
+  box-shadow: 0 0 0 2px var(--signal), var(--sombra-bloque);
 }
 
 .equipo-tapa {
@@ -2999,8 +3439,8 @@ button.integ-enlace:hover {
   position: absolute;
   top: 2px;
   left: 1px;
-  width: 22px;
-  min-height: 30px;
+  width: 20px;
+  min-height: var(--fila);
   color: var(--muted);
 }
 
@@ -3012,9 +3452,9 @@ button.integ-enlace:hover {
   display: grid;
   width: 100%;
   min-width: 0;
-  padding: 6px 20px 5px;
+  padding: 4px 20px 4px;
   border: 0;
-  border-radius: 9px 9px 0 0;
+  border-radius: 5px 5px 0 0;
   background: transparent;
   color: inherit;
   text-align: center;
@@ -3026,14 +3466,14 @@ button.integ-enlace:hover {
 }
 
 .equipo-cab strong {
-  font-size: 14px;
-  font-weight: 750;
+  font-size: 0.933rem;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
 .equipo-cab small {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: max(10px, 0.767rem);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -3068,13 +3508,13 @@ button.integ-enlace:hover {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 4px;
-  padding: 6px 0;
+  padding: 4px 0;
 }
 
 .equipo-entradas {
   display: grid;
   align-content: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .equipo-salidas {
@@ -3086,10 +3526,10 @@ button.integ-enlace:hover {
 
 .puerto {
   width: auto;
-  min-height: 27px;
-  padding: 2px 4px;
+  min-height: calc(var(--fila) - 3px);
+  padding: 1px 4px;
   color: inherit;
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 700;
 }
 
@@ -3109,10 +3549,10 @@ button.integ-enlace:hover {
 
 /* cada puerto, como la boca de un conector */
 .puerto .punto {
-  width: 14px;
-  height: 12px;
+  width: calc(var(--punto) - 1px);
+  height: calc(var(--punto) - 3px);
   border: 1px solid rgb(0 0 0 / 0.55);
-  border-radius: 3px;
+  border-radius: 2px;
   background: linear-gradient(180deg, #f4f6f7 0%, #cfd7dc 55%, #a6b1b8 100%);
 }
 
@@ -3144,7 +3584,7 @@ button.integ-enlace:hover {
 .carta-hueco {
   position: absolute;
   z-index: 4;
-  height: 4px;
+  height: 3px;
   border-radius: 2px;
   background: var(--signal);
   box-shadow: 0 0 0 3px rgb(232 89 12 / 0.22);
@@ -3164,7 +3604,7 @@ button.integ-enlace:hover {
 .carta-arriba {
   max-height: 32vh;
   overflow-y: auto;
-  padding: 10px 14px 4px;
+  padding: 8px 12px 4px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -3228,29 +3668,30 @@ button.integ-enlace:hover {
   z-index: 6;
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin: 0 12px 12px 0;
-  padding: 4px;
-  border-radius: 10px;
+  gap: 3px;
+  margin: 0 10px 10px 0;
+  padding: 3px;
+  border-radius: var(--radius);
   background: var(--paper);
   box-shadow: var(--shadow);
+  border: 1px solid var(--line);
 }
 
 /* en columnas, al lado de la barra de desplazamiento y no encima */
 .carta-zoom.en-columnas {
-  margin-right: 22px;
+  margin-right: 20px;
 }
 
 .carta-zoom button {
-  min-width: 38px;
-  min-height: 36px;
-  padding: 2px 10px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--paper);
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: 1px 8px;
+  border: 1px solid var(--line-fuerte);
+  border-radius: var(--radius-inner);
+  background: transparent;
   color: var(--ink);
-  font-size: 15px;
-  font-weight: 750;
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .carta-zoom button:hover {
@@ -3262,7 +3703,7 @@ button.integ-enlace:hover {
   padding: 2px 6px;
   border-color: transparent;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
@@ -3270,16 +3711,16 @@ button.integ-enlace:hover {
 /* ---- avisos, vacía, cercanos, lista */
 
 .carta-aviso {
-  margin: 0 0 12px;
-  padding: 8px 10px;
-  border-left: 4px solid var(--signal);
+  margin: 0 0 10px;
+  padding: 6px 9px;
+  border-left: 3px solid var(--signal);
   border-radius: 0 var(--radius-inner) var(--radius-inner) 0;
   background: var(--paper);
 }
 
 .carta-vacia {
   max-width: 46ch;
-  margin: 28px auto;
+  margin: 24px auto;
   color: var(--muted);
   text-align: center;
 }
@@ -3289,9 +3730,9 @@ button.integ-enlace:hover {
 }
 
 .carta-cercanos {
-  margin-top: 20px;
-  padding: 10px 12px;
-  border: 1px dashed var(--line);
+  margin-top: 16px;
+  padding: 8px 10px;
+  border: 1px dashed var(--line-fuerte);
   border-radius: var(--radius-inner);
   background: var(--paper);
 }
@@ -3303,7 +3744,7 @@ button.integ-enlace:hover {
 
 .carta-cercanos ul {
   display: grid;
-  gap: 6px;
+  gap: 5px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -3318,9 +3759,9 @@ button.integ-enlace:hover {
 }
 
 .carta-cuerpo h3 {
-  margin: 16px 0 6px;
-  font-size: 15px;
-  font-weight: 750;
+  margin: 14px 0 5px;
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .carta-cuerpo h3:first-child {
@@ -3346,13 +3787,13 @@ button.integ-enlace:hover {
 .carta-tabla table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13.5px;
+  font-size: 0.9rem;
   font-variant-numeric: tabular-nums;
 }
 
 .carta-tabla th,
 .carta-tabla td {
-  padding: 6px 8px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--paper-dim);
   text-align: left;
   vertical-align: top;
@@ -3360,20 +3801,21 @@ button.integ-enlace:hover {
 
 .carta-tabla th {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 650;
 }
 
-/* la barra de abajo: qué está elegido y qué se puede hacer (invertida, como el cartel del modo) */
+/* la barra de abajo: qué está elegido y qué se puede hacer (sobre la superficie de las barras que avisan, como el cartel del modo) */
 .carta-pie {
   grid-row: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  padding: 10px 16px calc(10px + var(--safe-bottom));
-  background: var(--ink);
-  color: var(--paper);
+  gap: 6px 10px;
+  padding: 7px 12px calc(7px + var(--safe-bottom));
+  border-top: 1px solid var(--inv-linea);
+  background: var(--inv);
+  color: var(--inv-tinta);
 }
 
 .carta-pie-texto {
@@ -3398,28 +3840,42 @@ button.integ-enlace:hover {
 .carta-pie-botones {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
 .carta-pie button {
-  min-height: 38px;
-  padding: 4px 12px;
-  border: 1px solid var(--paper);
+  min-height: var(--tap);
+  padding: 2px 10px;
+  border: 1px solid var(--inv-linea);
   border-radius: var(--radius-inner);
   background: transparent;
-  color: var(--paper);
-  font-weight: 650;
+  color: inherit;
+  font-weight: 600;
+}
+
+.carta-pie button:not(:disabled):hover {
+  background: rgb(255 255 255 / 0.08);
 }
 
 .carta-pie button.primario {
-  background: var(--paper);
-  color: var(--ink);
+  border-color: var(--primario);
+  background: var(--primario);
+  color: var(--primario-tinta);
 }
 
+.carta-pie button.primario:not(:disabled):hover {
+  background: var(--primario-sobre);
+}
+
+/* (la barra es oscura en los dos aspectos: el naranja va claro) */
 .carta-pie button.peligro {
-  border-color: var(--signal);
-  background: var(--signal);
-  color: #fff;
+  border-color: rgb(255 138 61 / 0.7);
+  background: rgb(255 138 61 / 0.16);
+  color: #ffb07a;
+}
+
+.carta-pie button.peligro:not(:disabled):hover {
+  background: rgb(255 138 61 / 0.28);
 }
 
 .carta-pie button:disabled {
@@ -3429,7 +3885,7 @@ button.integ-enlace:hover {
 
 .carta-form {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   max-height: min(56vh, 460px);
   overflow-y: auto;
@@ -3443,18 +3899,18 @@ button.integ-enlace:hover {
 .carta-form > .carta-pie-botones {
   position: sticky;
   bottom: 0;
-  padding: 6px 0 2px;
-  background: var(--ink);
+  padding: 5px 0 2px;
+  background: var(--inv);
 }
 
 .carta-form-campos {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 8px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 6px 10px;
 }
 
 .carta-pie .campo > span {
-  color: var(--paper);
+  color: var(--inv-tinta);
   opacity: 0.85;
 }
 
@@ -3466,7 +3922,7 @@ button.integ-enlace:hover {
 
 .carta-form-nota {
   margin: -2px 0 2px;
-  font-size: 13px;
+  font-size: 0.867rem;
   opacity: 0.86;
   text-wrap: pretty;
 }
@@ -3485,8 +3941,8 @@ button.integ-enlace:hover {
 }
 
 .check-campo input {
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   margin: 0;
   accent-color: var(--signal);
 }
@@ -3494,9 +3950,9 @@ button.integ-enlace:hover {
 .carta-texto {
   width: 100%;
   margin: 6px 0;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-radius: var(--radius-inner);
-  font: 13px/1.35 var(--font);
+  font: 0.867rem/1.35 var(--font);
 }
 
 @media (min-width: 900px) {
@@ -3546,16 +4002,15 @@ button.integ-enlace:hover {
   }
 
   .carta-cuerpo {
-    padding: 12px 10px 24px;
+    padding: 10px 8px 22px;
   }
 
   .carta-herr button {
-    min-height: 38px;
-    padding: 4px 10px;
+    padding: 2px 9px;
   }
 
   .fibra .color-nombre {
-    font-size: 12px;
+    font-size: 0.8rem;
   }
 
   .carta-zoom,
@@ -3594,21 +4049,21 @@ button.integ-enlace:hover {
   .equipo.olt.vinculada .puerto {
     gap: 4px;
     padding: 2px 3px;
-    font-size: 12px;
+    font-size: 0.8rem;
   }
 
   .lectura-dato {
     padding: 0 3px;
-    font-size: 10.5px;
+    font-size: max(10px, 0.7rem);
   }
 
   .punta-cab strong {
-    font-size: 14.5px;
+    font-size: 0.967rem;
   }
 
   .punta-cab span,
   .punta-cab small {
-    font-size: 11.5px;
+    font-size: max(10px, 0.767rem);
   }
 }
 
@@ -3626,15 +4081,13 @@ button.integ-enlace:hover {
   --nivel-bien: var(--senal-trafico);
   --nivel-atencion: var(--senal-luz);
   --nivel-mal: var(--senal-caida);
-  --nivel-caida: #8f1d18;
-  --nivel-ninguno: #7c8890;
+  --nivel-caida: #ff8a80;
+  --nivel-ninguno: #8d9aa2;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --nivel-caida: #ff8a80;
-    --nivel-ninguno: #8d9aa2;
-  }
+:root[data-tema='claro'] {
+  --nivel-caida: #8f1d18;
+  --nivel-ninguno: #7c8890;
 }
 
 .nivel-bien { --nivel: var(--nivel-bien); }
@@ -3643,11 +4096,6 @@ button.integ-enlace:hover {
 .nivel-caida { --nivel: var(--nivel-caida); }
 .nivel-ninguno { --nivel: var(--nivel-ninguno); }
 
-/* el botón del mapa: debajo del de la señal */
-.olt-boton svg circle {
-  fill: var(--ink);
-}
-
 /* Por su id y no por la clase «olt»: esa clase también la lleva la placa de OLT de una
    carta de empalme (.equipo.olt), que no tiene que quedar fija sobre la pantalla. */
 #olt {
@@ -3655,9 +4103,9 @@ button.integ-enlace:hover {
   z-index: 7;
   inset: 0;
   display: grid;
-  padding: calc(var(--edge) + var(--safe-top)) calc(var(--edge) + var(--safe-right))
-    calc(var(--edge) + var(--safe-bottom)) calc(var(--edge) + var(--safe-left));
-  background: rgb(16 24 30 / 0.42);
+  padding: calc(14px + var(--safe-top)) calc(14px + var(--safe-right))
+    calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left));
+  background: rgb(4 9 16 / 0.6);
 }
 
 .olt-panel {
@@ -3677,8 +4125,8 @@ button.integ-enlace:hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px 12px;
-  padding: 10px 8px 0 16px;
+  gap: 5px 10px;
+  padding: 7px 6px 0 12px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -3686,45 +4134,46 @@ button.integ-enlace:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 10px;
+  gap: 0 8px;
   min-width: 0;
 }
 
 .olt-titulo small {
   width: 100%;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 650;
 }
 
 .olt-titulo strong {
-  font-size: 20px;
-  font-weight: 750;
+  font-size: 1.267rem;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
 .olt-red select,
 .olt-selectores select {
-  min-height: 34px;
+  min-height: var(--tap);
   max-width: 100%;
-  padding: 2px 8px;
-  border: 1px solid var(--line);
+  padding: 1px 7px;
+  border: 1px solid var(--campo);
   border-radius: var(--radius-inner);
-  background: var(--paper);
+  background: var(--pozo);
   color: var(--ink);
   font: inherit;
-  font-weight: 650;
+  font-weight: 600;
+  font-size: 1rem;
 }
 
 .olt-acciones {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .olt-leido {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 650;
   white-space: nowrap;
 }
@@ -3741,13 +4190,19 @@ button.integ-enlace:hover {
 .olt-botones button,
 .olt-mas button,
 .olt-selectores > button {
-  min-height: 34px;
-  padding: 3px 12px;
-  border: 1px solid var(--ink);
+  min-height: var(--tap-s);
+  padding: 1px 10px;
+  border: 1px solid var(--line-fuerte);
   border-radius: var(--radius-inner);
   background: transparent;
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
+}
+
+/* el de la cabecera y el que va al lado de un selector, del alto de sus vecinos */
+.olt-actualizar,
+.olt-selectores > button {
+  min-height: var(--tap);
 }
 
 .olt-actualizar:hover,
@@ -3764,7 +4219,7 @@ button.integ-enlace:hover {
   cursor: default;
 }
 
-/* las pestañas: la elegida, subrayada con tinta */
+/* las pestañas: la elegida, subrayada en azul */
 .olt-pestanas {
   grid-column: 1 / -1;
   display: flex;
@@ -3779,13 +4234,13 @@ button.integ-enlace:hover {
   align-items: center;
   gap: 6px;
   flex: none;
-  min-height: var(--tap);
-  padding: 0 12px;
+  min-height: calc(var(--tap) + 4px);
+  padding: 0 10px;
   border: 0;
-  border-bottom: 3px solid transparent;
+  border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-weight: 650;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -3794,17 +4249,17 @@ button.integ-enlace:hover {
 }
 
 .olt-pestanas button[aria-selected='true'] {
-  border-bottom-color: var(--ink);
+  border-bottom-color: var(--acento);
   color: var(--ink);
-  font-weight: 750;
+  font-weight: 700;
 }
 
 .olt-cuenta {
-  padding: 0 6px;
+  padding: 0 5px;
   border-radius: 999px;
   background: var(--paper-dim);
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.8rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -3812,7 +4267,7 @@ button.integ-enlace:hover {
 .olt-cuerpo {
   min-height: 0;
   overflow: auto;
-  padding: 16px 16px 32px;
+  padding: 12px 12px 24px;
   overscroll-behavior: contain;
 }
 
@@ -3822,23 +4277,23 @@ button.integ-enlace:hover {
 
 .olt-cuerpo h3 {
   margin: 0;
-  font-size: 15.5px;
-  font-weight: 750;
+  font-size: 1.033rem;
+  font-weight: 700;
 }
 
 .olt-cuerpo h4 {
-  margin: 12px 0 4px;
-  font-size: 13.5px;
+  margin: 10px 0 4px;
+  font-size: 0.9rem;
   font-weight: 700;
 }
 
 .olt-bloque {
-  margin-top: 22px;
+  margin-top: 16px;
 }
 
 .olt-bloque > h3,
 .olt-bloque-cab {
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .olt-bloque-cab {
@@ -3859,38 +4314,38 @@ button.integ-enlace:hover {
   max-width: 72ch;
   margin: 6px 0 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.867rem;
   text-wrap: pretty;
 }
 
 .olt-vacio {
-  margin: 18px 0 6px;
+  margin: 14px 0 6px;
   color: var(--ink);
-  font-size: 15px;
+  font-size: 1rem;
   font-weight: 650;
 }
 
 .olt-bien {
   color: var(--ink);
-  font-size: 14px;
+  font-size: 0.933rem;
 }
 
 .olt-aviso {
   margin: 0 0 10px;
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .olt-comando,
 .olt-copia {
   max-width: 100%;
-  margin: 8px 0;
-  padding: 8px 10px;
+  margin: 6px 0;
+  padding: 6px 9px;
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-inner);
   background: var(--paper-dim);
   color: var(--ink);
-  font: 500 12.5px/1.45 ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+  font: 500 0.833rem/1.45 ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
 }
 
 .olt-copia {
@@ -3911,7 +4366,7 @@ button.integ-enlace:hover {
   display: grid;
   align-content: start;
   gap: 1px;
-  padding: 11px 12px 10px;
+  padding: 8px 10px 7px;
   border: 0;
   border-left: 1px solid var(--paper-dim);
   background: transparent;
@@ -3929,8 +4384,8 @@ button.integ-enlace:hover {
 }
 
 .olt-cifra strong {
-  font-size: 30px;
-  font-weight: 750;
+  font-size: 1.733rem;
+  font-weight: 700;
   line-height: 1.05;
   font-variant-numeric: tabular-nums;
 }
@@ -3939,27 +4394,27 @@ button.integ-enlace:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13.5px;
+  font-size: 0.9rem;
   font-weight: 650;
 }
 
 .olt-cifra[class*='nivel-'] span::before {
   content: '';
   flex: none;
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--nivel);
 }
 
 .olt-cifra.nivel-caida span::before {
-  border: 2.5px solid var(--nivel);
+  border: 2px solid var(--nivel);
   background: transparent;
 }
 
 .olt-cifra small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.8rem;
 }
 
 /* las novedades */
@@ -3973,13 +4428,13 @@ button.integ-enlace:hover {
 }
 
 .olt-novedad {
-  padding: 9px 12px 10px;
-  border-left: 4px solid var(--nivel);
+  padding: 7px 10px 8px;
+  border-left: 3px solid var(--nivel);
   background: color-mix(in srgb, var(--nivel) 7%, transparent);
 }
 
 .olt-novedad + .olt-novedad {
-  margin-top: 6px;
+  margin-top: 5px;
 }
 
 .olt-novedad p {
@@ -3994,7 +4449,7 @@ button.integ-enlace:hover {
 
 .olt-novedad-texto small {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 600;
   white-space: nowrap;
 }
@@ -4002,14 +4457,14 @@ button.integ-enlace:hover {
 .olt-novedad-pista {
   margin-top: 3px !important;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.867rem;
 }
 
 .olt-novedad-botones {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 5px;
+  margin-top: 6px;
 }
 
 .olt-recientes li,
@@ -4018,9 +4473,9 @@ button.integ-enlace:hover {
   grid-template-columns: 6.2em minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 10px;
-  padding: 5px 0;
+  padding: 4px 0;
   border-bottom: 1px solid var(--paper-dim);
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .olt-recientes time,
@@ -4046,18 +4501,14 @@ button.integ-enlace:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 30px;
-  padding: 2px 10px;
-  border: 1px solid var(--line);
+  min-height: var(--tap-s);
+  padding: 1px 9px;
+  border: 1px solid var(--line-fuerte);
   border-radius: 999px;
   background: transparent;
   color: var(--ink);
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.olt-chips button {
-  min-height: 34px;
+  font-size: 0.867rem;
+  font-weight: 600;
 }
 
 .olt-lapsos button:hover,
@@ -4067,14 +4518,14 @@ button.integ-enlace:hover {
 
 .olt-lapsos button[aria-pressed='true'],
 .olt-chips button[aria-pressed='true'] {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: var(--paper);
+  border-color: var(--acento-borde);
+  background: var(--acento-fondo);
+  color: var(--acento-tinta);
 }
 
 .olt-chips button[aria-pressed='true'] .olt-cuenta {
-  background: color-mix(in srgb, var(--paper) 22%, transparent);
-  color: var(--paper);
+  background: color-mix(in srgb, var(--acento) 24%, transparent);
+  color: inherit;
 }
 
 /* las curvas */
@@ -4084,7 +4535,7 @@ button.integ-enlace:hover {
 
 .grafico-lienzo {
   position: relative;
-  height: 148px;
+  height: 128px;
   border-block: 1px solid var(--paper-dim);
 }
 
@@ -4100,7 +4551,7 @@ button.integ-enlace:hover {
 .grafico-linea {
   fill: none;
   stroke: var(--ink);
-  stroke-width: 2;
+  stroke-width: 1.7;
   stroke-linejoin: round;
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
@@ -4132,7 +4583,7 @@ button.integ-enlace:hover {
   transform: translateY(-50%);
   background: color-mix(in srgb, var(--paper) 82%, transparent);
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: max(10px, 0.767rem);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
@@ -4149,7 +4600,7 @@ button.integ-enlace:hover {
   justify-content: space-between;
   padding-top: 3px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: max(10px, 0.767rem);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4159,7 +4610,7 @@ button.integ-enlace:hover {
   gap: 4px 16px;
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
 }
 
 .olt-clave::before {
@@ -4188,7 +4639,7 @@ button.integ-enlace:hover {
 
 .olt-tabla th,
 .olt-tabla td {
-  padding: 8px 10px 8px 0;
+  padding: 5px 10px 5px 0;
   border-bottom: 1px solid var(--paper-dim);
   text-align: left;
   vertical-align: middle;
@@ -4197,13 +4648,13 @@ button.integ-enlace:hover {
 .olt-tabla thead th {
   border-bottom-color: var(--line);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 650;
   white-space: nowrap;
 }
 
 .olt-tabla tbody th {
-  font-weight: 750;
+  font-weight: 700;
   white-space: nowrap;
 }
 
@@ -4211,7 +4662,7 @@ button.integ-enlace:hover {
   display: block;
   padding-left: 18px;
   color: var(--nivel);
-  font-size: 12px;
+  font-size: 0.8rem;
   font-weight: 650;
   white-space: normal;
 }
@@ -4227,8 +4678,8 @@ button.integ-enlace:hover {
 
 .olt-barra {
   display: block;
-  width: 64px;
-  height: 4px;
+  width: 56px;
+  height: 3px;
   margin-top: 3px;
   border-radius: 2px;
   background: var(--paper-dim);
@@ -4247,54 +4698,55 @@ button.integ-enlace:hover {
 }
 
 .olt-botones button + button {
-  margin-left: 6px;
+  margin-left: 5px;
 }
 
 .olt-botones button[aria-expanded='true'] {
-  background: var(--ink);
-  color: var(--paper);
+  border-color: var(--acento-borde);
+  background: var(--acento-fondo);
+  color: var(--acento-tinta);
 }
 
 .olt-historia-pon td {
-  padding: 4px 0 18px;
+  padding: 4px 0 14px;
 }
 
 /* el punto de estado: lleno si está en línea, hueco si no hay señal */
 .olt-punto {
   display: inline-block;
   flex: none;
-  width: 10px;
-  height: 10px;
-  margin-right: 8px;
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
   border-radius: 50%;
   background: var(--nivel, var(--nivel-ninguno));
 }
 
 .nivel-caida > .olt-fila .olt-punto,
 .nivel-caida > th .olt-punto {
-  border: 2.5px solid var(--nivel);
+  border: 2px solid var(--nivel);
   background: transparent;
 }
 
 .nivel-ninguno > .olt-fila .olt-punto {
-  border: 1.5px dashed var(--nivel);
+  border: 1px dashed var(--nivel);
   background: transparent;
 }
 
 /* filtros de las listas */
 .olt-filtros {
   display: grid;
-  gap: 8px;
+  gap: 6px;
   margin-bottom: 4px;
 }
 
 .olt-buscar input {
   width: 100%;
   min-height: var(--tap);
-  padding: 0 12px;
-  border: 1px solid var(--line);
+  padding: 0 9px;
+  border: 1px solid var(--campo);
   border-radius: var(--radius-inner);
-  background: var(--paper);
+  background: var(--pozo);
   color: var(--ink);
   font: inherit;
 }
@@ -4303,7 +4755,7 @@ button.integ-enlace:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 14px;
+  gap: 6px 12px;
 }
 
 .olt-selectores label {
@@ -4311,7 +4763,7 @@ button.integ-enlace:hover {
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.867rem;
   font-weight: 650;
 }
 
@@ -4320,17 +4772,17 @@ button.integ-enlace:hover {
   flex-wrap: wrap;
   gap: 4px 10px;
   margin: 0;
-  padding: 7px 10px;
-  border-left: 4px solid var(--ink);
+  padding: 5px 9px;
+  border-left: 3px solid var(--acento);
   background: var(--paper-dim);
-  font-size: 13.5px;
+  font-size: 0.9rem;
   font-weight: 650;
 }
 
 .olt-cuantas {
-  margin: 8px 0 2px;
+  margin: 6px 0 2px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 0.867rem;
   font-weight: 650;
 }
 
@@ -4345,8 +4797,8 @@ button.integ-enlace:hover {
   align-items: baseline;
   gap: 1px 0;
   width: 100%;
-  min-height: var(--tap);
-  padding: 7px 4px 7px 2px;
+  min-height: calc(var(--tap) + 4px);
+  padding: 4px 4px 4px 2px;
   border: 0;
   background: transparent;
   color: var(--ink);
@@ -4382,19 +4834,19 @@ button.integ-enlace:hover {
   grid-column: 2 / -1;
   min-width: 0;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   overflow-wrap: anywhere;
 }
 
 .olt-detalle {
-  padding: 4px 4px 16px 20px;
+  padding: 4px 4px 12px 17px;
   background: var(--paper-dim);
 }
 
 .olt-datos {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 6px 18px;
+  gap: 4px 16px;
   margin: 0 0 6px;
   padding-top: 4px;
 }
@@ -4407,13 +4859,13 @@ button.integ-enlace:hover {
 
 .olt-datos dt {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 650;
 }
 
 .olt-datos dd {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 0.9rem;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -4421,11 +4873,11 @@ button.integ-enlace:hover {
 .olt-eventos li {
   grid-template-columns: 6.2em minmax(0, 1fr);
   border-bottom-color: color-mix(in srgb, var(--line) 50%, transparent);
-  font-size: 13px;
+  font-size: 0.867rem;
 }
 
 .olt-mas {
-  padding-top: 12px;
+  padding-top: 10px;
 }
 
 /* en la leyenda de la señal: qué quiere decir el anillo de cada caja */
@@ -4433,28 +4885,28 @@ button.integ-enlace:hover {
   display: inline-flex;
   flex: none;
   gap: 2px;
-  width: 26px;
+  width: 24px;
   justify-content: center;
 }
 
 .senal-anillo {
-  width: 7px;
-  height: 7px;
-  border: 2px solid var(--nivel);
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--nivel);
   border-radius: 50%;
   background: color-mix(in srgb, var(--nivel) 22%, transparent);
 }
 
 .senal-ver-cajas {
   width: 100%;
-  min-height: 32px;
-  margin-top: 7px;
-  padding: 3px 8px;
-  border: 1px solid var(--ink);
+  min-height: var(--tap-s);
+  margin-top: 6px;
+  padding: 1px 8px;
+  border: 1px solid var(--line-fuerte);
   border-radius: var(--radius-inner);
   background: transparent;
   color: var(--ink);
-  font: 650 12.5px/1.2 var(--font);
+  font: 600 0.833rem/1.2 var(--font);
 }
 
 .senal-ver-cajas:hover {
@@ -4477,7 +4929,7 @@ button.integ-enlace:hover {
   }
 
   .olt-cuerpo {
-    padding: 14px 14px calc(28px + var(--safe-bottom));
+    padding: 10px 10px calc(22px + var(--safe-bottom));
   }
 }
 
@@ -4492,13 +4944,13 @@ button.integ-enlace:hover {
 
   .olt-cifra,
   .olt-cifra:first-child {
-    padding: 9px 10px 9px 2px;
+    padding: 7px 8px 7px 2px;
     border-left: 0;
     border-bottom: 1px solid var(--paper-dim);
   }
 
   .olt-cifra strong {
-    font-size: 26px;
+    font-size: 1.6rem;
   }
 
   /* cada puerto, un bloque: el nombre arriba y sus números debajo, con rótulo */
@@ -4510,7 +4962,7 @@ button.integ-enlace:hover {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px 10px;
-    padding: 10px 0;
+    padding: 8px 0;
     border-bottom: 1px solid var(--line);
   }
 
@@ -4529,7 +4981,7 @@ button.integ-enlace:hover {
     content: attr(data-rotulo);
     display: block;
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: max(10px, 0.767rem);
     font-weight: 650;
   }
 
@@ -4550,8 +5002,8 @@ button.integ-enlace:hover {
 /* ---- los equipos: cada OLT dibujada como es, con sus placas y sus puertos ---- */
 
 .olt-equipo + .olt-equipo {
-  margin-top: 26px;
-  padding-top: 22px;
+  margin-top: 20px;
+  padding-top: 16px;
   border-top: 1px solid var(--line);
 }
 
@@ -4560,12 +5012,12 @@ button.integ-enlace:hover {
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px 16px;
-  margin-bottom: 12px;
+  gap: 6px 14px;
+  margin-bottom: 10px;
 }
 
 .olt-equipo-cab h3 {
-  font-size: 17px;
+  font-size: 1.133rem;
   overflow-wrap: anywhere;
 }
 
@@ -4575,7 +5027,7 @@ button.integ-enlace:hover {
 }
 
 .olt-equipo-agregar {
-  margin-top: 24px;
+  margin-top: 18px;
 }
 
 .olt-novedad-botones.centro {
@@ -4585,13 +5037,13 @@ button.integ-enlace:hover {
 .olt-equipo-agregar button,
 .olt-form-botones button,
 .chasis-lista button {
-  min-height: 34px;
-  padding: 3px 14px;
-  border: 1px solid var(--ink);
+  min-height: var(--tap);
+  padding: 2px 12px;
+  border: 1px solid var(--line-fuerte);
   border-radius: var(--radius-inner);
   background: transparent;
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .olt-equipo-agregar button:hover,
@@ -4601,17 +5053,17 @@ button.integ-enlace:hover {
 }
 
 .olt-cuerpo button.primario {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: var(--paper);
+  border-color: var(--primario);
+  background: var(--primario);
+  color: var(--primario-tinta);
 }
 
 .olt-cuerpo button.primario:hover {
-  background: color-mix(in srgb, var(--ink) 86%, var(--paper));
+  background: var(--primario-sobre);
 }
 
 .olt-cuerpo button.peligro {
-  border-color: var(--signal);
+  border-color: color-mix(in srgb, var(--signal) 65%, transparent);
   color: var(--signal);
 }
 
@@ -4621,12 +5073,12 @@ button.integ-enlace:hover {
 }
 
 .olt-cuerpo button.olt-enlace {
-  min-height: 34px;
+  min-height: var(--tap-s);
   padding: 0 4px;
   border: 0;
   background: transparent;
   color: var(--ink);
-  font-weight: 650;
+  font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -4640,7 +5092,7 @@ button.integ-enlace:hover {
    los de placas acostadas (X7, X2, MA5683T, MA5608T) son apaisados, y va abajo */
 .chasis {
   display: grid;
-  gap: 16px 24px;
+  gap: 12px 20px;
 }
 
 .chasis.alto {
@@ -4752,7 +5204,7 @@ button.integ-enlace:hover {
 .chasis-slot-numero {
   fill: var(--muted);
   font-size: 9px;
-  font-weight: 750;
+  font-weight: 700;
   text-anchor: middle;
   dominant-baseline: central;
   pointer-events: none;
@@ -4821,7 +5273,7 @@ button.integ-enlace:hover {
 .chasis-numero {
   fill: var(--paper);
   font-size: 7px;
-  font-weight: 750;
+  font-weight: 700;
   text-anchor: middle;
   dominant-baseline: central;
   pointer-events: none;
@@ -4841,9 +5293,9 @@ button.integ-enlace:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 14px;
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
 }
 
 .chasis-clave::before {
@@ -4869,7 +5321,7 @@ button.integ-enlace:hover {
 
 .chasis-lista {
   display: grid;
-  gap: 6px;
+  gap: 5px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -4881,7 +5333,8 @@ button.integ-enlace:hover {
 }
 
 .chasis-lista button[aria-pressed='true'] {
-  background: var(--paper-dim);
+  background: var(--acento-fondo);
+  border-color: var(--acento-borde);
 }
 
 /* lo que pasa en la placa y en el puerto que se eligió */
@@ -4895,14 +5348,14 @@ button.integ-enlace:hover {
 
 .olt-cuerpo h4.chasis-placa-titulo {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 1.033rem;
 }
 
 .chasis-chips {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
-  gap: 6px;
-  margin: 10px 0 12px;
+  gap: 5px;
+  margin: 8px 0 10px;
 }
 
 .chasis-chips.anchos {
@@ -4913,10 +5366,10 @@ button.integ-enlace:hover {
   display: grid;
   align-content: center;
   gap: 1px;
-  min-height: var(--tap);
-  padding: 4px 6px 4px 8px;
-  border: 1px solid var(--line);
-  border-left: 5px solid var(--nivel, var(--line));
+  min-height: calc(var(--tap) + 6px);
+  padding: 2px 6px 2px 7px;
+  border: 1px solid var(--line-fuerte);
+  border-left: 3px solid var(--nivel, var(--line-fuerte));
   border-radius: var(--radius-inner);
   background: transparent;
   color: var(--ink);
@@ -4929,23 +5382,23 @@ button.integ-enlace:hover {
 }
 
 .chasis-chip strong {
-  font-size: 14px;
+  font-size: 0.933rem;
   font-variant-numeric: tabular-nums;
 }
 
 .chasis-chip span {
   overflow: hidden;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: max(10px, 0.767rem);
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .chasis-chip[aria-pressed='true'] {
-  border-color: var(--ink);
-  border-left-color: var(--nivel, var(--ink));
-  background: var(--paper-dim);
+  border-color: var(--acento-borde);
+  border-left-color: var(--nivel, var(--acento));
+  background: var(--acento-fondo);
 }
 
 .chasis-puerto-detalle {
@@ -4954,7 +5407,7 @@ button.integ-enlace:hover {
 }
 
 .chasis-puerto-detalle > h4:first-child {
-  font-size: 15px;
+  font-size: 1rem;
 }
 
 .grafico-linea.bajada { stroke: var(--senal-trafico); }
@@ -4984,36 +5437,36 @@ button.integ-enlace:hover {
 .olt-form fieldset {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 12px 18px;
+  gap: 10px 14px;
   min-width: 0;
-  margin: 16px 0 0;
-  padding: 12px 14px 16px;
+  margin: 12px 0 0;
+  padding: 10px 12px 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
 
 .olt-form legend {
   padding: 0 6px;
-  font-size: 13.5px;
-  font-weight: 750;
+  font-size: 0.9rem;
+  font-weight: 700;
 }
 
 .olt-campo {
   display: grid;
   align-content: start;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
 }
 
 .olt-campo > span:first-child {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 0.833rem;
   font-weight: 650;
 }
 
 .olt-campo small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.8rem;
   line-height: 1.35;
 }
 
@@ -5022,18 +5475,18 @@ button.integ-enlace:hover {
   width: 100%;
   min-width: 0;
   min-height: var(--tap);
-  padding: 0 10px;
-  border: 1px solid var(--line);
+  padding: 0 8px;
+  border: 1px solid var(--campo);
   border-radius: var(--radius-inner);
-  background: var(--paper);
+  background: var(--pozo);
   color: var(--ink);
   font: inherit;
 }
 
 .olt-campo input:focus-visible,
 .olt-campo select:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 1px;
+  outline: 2px solid var(--acento);
+  outline-offset: 0;
 }
 
 .olt-secreto {
@@ -5048,22 +5501,22 @@ button.integ-enlace:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .olt-tilde input {
   flex: none;
-  width: 18px;
-  height: 18px;
-  accent-color: var(--ink);
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primario);
 }
 
 .olt-form-botones {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-top: 16px;
+  gap: 6px;
+  margin-top: 12px;
 }
 
 .olt-form-botones p {
@@ -5073,15 +5526,15 @@ button.integ-enlace:hover {
 }
 
 .olt-form-botones button.peligro:not(.olt-enlace) {
-  background: var(--signal);
-  color: #fff;
+  background: color-mix(in srgb, var(--signal) 14%, transparent);
+  color: var(--signal);
 }
 
 .olt-resultado {
-  margin-top: 14px;
-  padding: 10px 14px 12px;
+  margin-top: 10px;
+  padding: 8px 12px 10px;
   border: 1px solid var(--line);
-  border-left: 5px solid var(--nivel);
+  border-left: 3px solid var(--nivel);
   border-radius: var(--radius-inner);
 }
 
@@ -5091,16 +5544,16 @@ button.integ-enlace:hover {
   align-items: baseline;
   gap: 4px 10px;
   margin: 0 0 4px;
-  font-size: 14.5px;
+  font-size: 0.967rem;
 }
 
 .olt-marca {
-  padding: 1px 9px;
+  padding: 0 8px;
   border-radius: 999px;
   background: var(--nivel);
   color: var(--paper);
-  font-size: 12px;
-  font-weight: 750;
+  font-size: 0.8rem;
+  font-weight: 700;
 }
 
 .olt-resultado.atencion .olt-marca {
@@ -5109,13 +5562,13 @@ button.integ-enlace:hover {
 
 .olt-resultado p {
   margin: 0 0 6px;
-  font-size: 13.5px;
+  font-size: 0.9rem;
 }
 
 .olt-resultado ul {
   margin: 0;
   padding-left: 18px;
-  font-size: 13px;
+  font-size: 0.867rem;
 }
 
 .olt-resultado li + li {

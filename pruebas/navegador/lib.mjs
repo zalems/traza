@@ -9,20 +9,22 @@ export const BASE = process.env.FTTH_BASE ?? 'http://127.0.0.1:8080';
 export const CAPTURAS = `${process.env.FTTH_CAPTURAS ?? `${tmpdir()}/traza-capturas`}/`;
 mkdirSync(CAPTURAS, { recursive: true });
 
+// claro: el aspecto claro (al abrir, la página es oscura); se elige como lo recuerda el navegador.
 // sinFondo: los servidores de afuera (el mapa de fondo) no contestan nunca, como en la calle con mala señal.
-export async function abrir({ ancho = 1280, alto = 800, movil = false, oscuro = false, senal = false, red = 1, escala = 1,
+export async function abrir({ ancho = 1280, alto = 800, movil = false, claro = false, senal = false, red = 1, escala = 1,
   usuario = 'prueba', clave = 'Clave-de-prueba-2026', sinFondo = false } = {}) {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({
-    viewport: { width: ancho, height: alto }, colorScheme: oscuro ? 'dark' : 'light', hasTouch: movil, isMobile: movil,
+    viewport: { width: ancho, height: alto }, hasTouch: movil, isMobile: movil,
     deviceScaleFactor: escala, locale: 'es-AR', timezoneId: 'America/Argentina/Buenos_Aires',
   });
-  await ctx.addInitScript(([r, s]) => {
+  await ctx.addInitScript(([r, s, c]) => {
     try {
       if (r !== null && !localStorage.getItem('ftth.red')) localStorage.setItem('ftth.red', String(r));
       if (s && localStorage.getItem('ftth.senal') === null) localStorage.setItem('ftth.senal', '1');
+      if (c && localStorage.getItem('ftth.tema') === null) localStorage.setItem('ftth.tema', 'claro');
     } catch { /* sin almacenamiento */ }
-  }, [red, senal]);
+  }, [red, senal, claro]);
   if (sinFondo) await ctx.route((url) => !url.href.startsWith(BASE), () => {}); // el pedido queda esperando
   const page = await ctx.newPage();
   const errores = [];

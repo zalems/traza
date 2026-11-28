@@ -1,4 +1,4 @@
-# Plataforma FTTH · kit 0.13.0
+# Plataforma FTTH · kit 0.14.0
 
 Plataforma web para registrar de forma gráfica el despliegue de redes FTTH:
 mapa de fondo, login, las herramientas para cargar la red (postes, cajas,
@@ -32,12 +32,24 @@ se consultan recién cuando alguien las elige.
 
 ## Cómo se usa
 
-- **Redes.** El botón de arriba de la barra muestra la red en uso; tocándolo
-  se elige otra o se crea una nueva (un cliente, una localidad, un
-  despliegue). Cada red tiene sus propios elementos y cables.
+- **La pantalla.** Arriba, una barra: la red en uso, el buscador, "Ver toda la
+  red" y, a la derecha, lo que se prende o se abre con un toque: **Señal**,
+  **OLT**, **Capas** (el mapa de base y las ortofotos), **Editar red** y la
+  sesión. Con "Editar red" prendido, debajo queda la fila de herramientas
+  para cargar (Ver, los siete tipos de elemento y Cable); apagado, el mapa
+  queda limpio para mirar (se recuerda en cada navegador). La ficha de lo que
+  se toca sale a la derecha (en el teléfono, desde abajo), y el zoom y la
+  ubicación quedan abajo a la derecha (en el teléfono, arriba). Todo va en
+  letra chica, con bordes finos y botones bajos; en pantallas táctiles los
+  botones son más altos, para el dedo. La página es **oscura**; en el menú de
+  la sesión se pasa al aspecto **claro** (conviene en la calle, a pleno sol)
+  y queda así en ese navegador.
+- **Redes.** El botón de la red, a la izquierda de la barra, muestra la red
+  en uso; tocándolo se elige otra o se crea una nueva (un cliente, una
+  localidad, un despliegue). Cada red tiene sus propios elementos y cables.
 - **Elementos.** Nodo/OLT, poste, caja de distribución, NAP, botella de
-  empalme, cliente y reserva de cable. Se elige el tipo en la barra y se
-  toca el mapa donde va; el nombre se sugiere solo (P-001, NAP-002…). Cada
+  empalme, cliente y reserva de cable. Se elige el tipo en la fila de
+  herramientas y se toca el mapa donde va; el nombre se sugiere solo (P-001, NAP-002…). Cada
   ficha tiene estado (proyectado, instalado, activo, de baja), los datos
   propios del tipo (puertos de la NAP, material y altura del poste, ONT y
   potencia del cliente…) y notas. La potencia se califica como buena, justa
@@ -128,8 +140,8 @@ se consultan recién cuando alguien las elige.
   ONT (3 dB o más por debajo es para revisar). Se estima con 0,3 dB/km,
   0,1 dB por fusión, 0,5 dB por conector y la pérdida típica de cada splitter
   (PLC 1x8: 10,5 dB; desbalanceado: según el porcentaje de cada salida).
-- **Señal: luz, sentido y tráfico.** El botón de la señal (debajo del de la
-  ubicación) pinta sobre el mapa lo que tiene luz según las cartas de
+- **Señal: luz, sentido y tráfico.** El botón "Señal" de la barra de arriba
+  pinta sobre el mapa lo que tiene luz según las cartas de
   empalme: desde cada puerto PON unido de cada OLT, la luz cruza las uniones,
   sigue por las fibras (de largo por donde pasan sin cortar) y se abre en los
   splitters. Cada tramo con luz lleva flechas hacia donde va la señal y se
@@ -138,7 +150,7 @@ se consultan recién cuando alguien las elige.
   se sabe más (sin clientes abajo o sin datos de la OLT), **rojo** si tiene
   luz y sus clientes están sin señal (un corte probable). Los cables sin luz
   muestran en gris el sentido de la red, del nodo hacia afuera. La leyenda
-  cuenta cuántos cables tienen luz, a cuántos clientes llega y cuántos están
+  (sobre el mapa, arriba a la izquierda) cuenta cuántos cables tienen luz, a cuántos clientes llega y cuántos están
   en línea, avisa de los clientes en línea a los que la luz todavía no llega
   en el mapa (falta completar su recorrido en las cartas) y de los errores de
   las cartas (un splitter al revés, luz que llega por dos caminos), con un
@@ -244,8 +256,9 @@ se consultan recién cuando alguien las elige.
   "Colocar acá" o "Agregar punto". Así el dedo no tapa lo que se está
   ubicando; tocar el mapa directamente también funciona. Con el botón de
   ubicación, la mira queda donde está uno parado.
-- **Buscar.** El buscador de arriba encuentra elementos y cables por nombre,
-  número de abonado o dirección; si no hay nada en la red, busca el lugar.
+- **Buscar.** El buscador de la barra encuentra elementos y cables por
+  nombre, número de abonado o dirección; si no hay nada en la red, busca el
+  lugar. En el teléfono es la lupa de la barra: al tocarla se despliega.
 - **Varios usuarios a la vez.** Todo se guarda en el servidor al momento; lo
   que cargan otros aparece solo a los pocos segundos. Si dos personas editan
   lo mismo a la vez, al segundo que guarda se le avisa y se le muestra la
@@ -296,8 +309,8 @@ usuarios, sin que una vea a la otra. Dentro de su red, todos pueden cargar,
 editar y usar Wispro y el panel de la OLT por igual. No hay registro desde la
 web: los usuarios los crea quien administra.
 
-**Desde el visor.** Quien administra tiene el panel **Usuarios** (en el panel
-de capas, junto a "Salir", y al pie de la lista de redes): crea usuarios con
+**Desde el visor.** Quien administra tiene el panel **Usuarios** (en el menú
+de la sesión, junto a "Salir", y al pie de la lista de redes): crea usuarios con
 su contraseña y sus redes (o que administren), les cambia las redes o la
 contraseña y los quita. Cambiar la contraseña de alguien le cierra las
 sesiones abiertas; uno no puede quitarse a sí mismo ni sacarse la
@@ -820,6 +833,21 @@ que parte de lo que emite el puerto, un puerto que se queda sin ONT en línea
 (en la carta, en el mapa y dónde buscar el corte) y el zoom con botones, con
 Control y la rueda y con dos dedos. Falta verlo con la OLT de verdad y, el
 zoom con dos dedos, en un teléfono de verdad.
+
+El aspecto nuevo (0.14.0: la barra de arriba, las herramientas con "Editar
+red", los menús de capas y de la sesión, oscuro y claro, todo más chico) se
+probó en Chromium con las pruebas de siempre, que pasan sin cambios en lo que
+miran, y con `barra.mjs` (escritorio y teléfono de 390 × 844, y a 360 px de
+ancho): que las dos barras entren en la pantalla, que con mouse los botones
+sean bajos y con dedos se puedan tocar, que los avisos no tapen los menús ni
+la leyenda, que la ficha no tape los botones del mapa, el aspecto claro y que
+se recuerde, la página de entrada, y que el punto medio que separa datos
+tenga su ancho. Además se miraron una por una las pantallas en los dos
+aspectos, en escritorio y en teléfono. Falta verlo en un teléfono de verdad
+(el tamaño de la letra a la luz del día y que el iPhone no agrande la página
+al escribir en un campo) y en Safari y Firefox (ahí, también el punto medio:
+si su archivo de letra no se cargara, se vería pegado a lo que sigue, como
+antes).
 
 No se pudo probar, y hay que mirarlo en el uso real:
 

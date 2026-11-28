@@ -88,7 +88,7 @@ export function setupRed({ map, maplibregl, usuario }) {
       type: 'line',
       source: 'red-cables',
       layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': '#ffffff', 'line-width': anchoCable(7), 'line-opacity': 0.85 },
+      paint: { 'line-color': '#ffffff', 'line-width': anchoCable(6.2), 'line-opacity': 0.85 },
     });
     add({
       id: 'red-cables-sel',
@@ -96,7 +96,7 @@ export function setupRed({ map, maplibregl, usuario }) {
       source: 'red-cables',
       filter: ['==', ['id'], -1],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': SIGNAL, 'line-width': anchoCable(13), 'line-opacity': 0.45 },
+      paint: { 'line-color': SIGNAL, 'line-width': anchoCable(11.5), 'line-opacity': 0.45 },
     });
     add({
       id: 'red-cables',
@@ -106,7 +106,7 @@ export function setupRed({ map, maplibregl, usuario }) {
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': ['case', ['==', ['get', 'estado'], 'baja'], '#8b949c', porTipo(CABLES, 'color', '#1d4ed8')],
-        'line-width': anchoCable(3.2),
+        'line-width': anchoCable(2.8),
       },
     });
     add({
@@ -115,7 +115,7 @@ export function setupRed({ map, maplibregl, usuario }) {
       source: 'red-cables',
       filter: ['==', ['get', 'estado'], 'proyectado'],
       layout: { 'line-cap': 'butt', 'line-join': 'round' },
-      paint: { 'line-color': porTipo(CABLES, 'color', '#1d4ed8'), 'line-width': anchoCable(3.2), 'line-dasharray': [2, 1.6] },
+      paint: { 'line-color': porTipo(CABLES, 'color', '#1d4ed8'), 'line-width': anchoCable(2.8), 'line-dasharray': [2, 1.6] },
     });
     add({
       id: 'red-cables-etiquetas',
@@ -127,8 +127,8 @@ export function setupRed({ map, maplibregl, usuario }) {
         'symbol-spacing': 320,
         'text-field': ['concat', ['get', 'nombre'], ' · ', ['to-string', ['get', 'fibras']], ' F'],
         'text-font': FONT_REGULAR,
-        'text-size': 11.5,
-        'text-offset': [0, -1.05],
+        'text-size': 11,
+        'text-offset': [0, -1],
         'text-max-angle': 30,
         'text-keep-upright': true,
       },
@@ -223,9 +223,9 @@ export function setupRed({ map, maplibregl, usuario }) {
       layout: {
         'text-field': ['get', 'nombre'],
         'text-font': FONT_MEDIUM,
-        'text-size': 11.5,
+        'text-size': 11,
         'text-anchor': 'top',
-        'text-offset': [0, 1.15],
+        'text-offset': [0, 1.08],
         'text-optional': true,
       },
       paint: { 'text-color': '#16222c', ...halo },
@@ -239,9 +239,9 @@ export function setupRed({ map, maplibregl, usuario }) {
       layout: {
         'text-field': ['get', 'nombre'],
         'text-font': FONT_REGULAR,
-        'text-size': 10.5,
+        'text-size': 10,
         'text-anchor': 'top',
-        'text-offset': [0, 0.75],
+        'text-offset': [0, 0.7],
         'text-optional': true,
       },
       paint: { 'text-color': '#4d5b65', 'text-halo-color': '#ffffff', 'text-halo-width': 1.3 },

@@ -1,12 +1,12 @@
 // Los equipos: el chasis de cada OLT dibujado como es (X17 del panel, X2 y MA5680T leídas directo),
 // el detalle de placas y puertos, y cargar, probar, cambiar y quitar una OLT desde el visor.
-//   node equipos.mjs [movil] [oscuro]
+//   node equipos.mjs [movil] [claro]
 import { abrir, comprobar, terminar, CAPTURAS } from './lib.mjs';
 
 const movil = process.argv.includes('movil');
-const oscuro = process.argv.includes('oscuro');
-const sufijo = `${movil ? '390' : '1280'}${oscuro ? '-oscuro' : ''}`;
-const opciones = movil ? { ancho: 390, alto: 844, movil: true, oscuro } : { oscuro, alto: 900 };
+const claro = process.argv.includes('claro');
+const sufijo = `${movil ? '390' : '1280'}${claro ? '-claro' : ''}`;
+const opciones = movil ? { ancho: 390, alto: 844, movil: true, claro } : { claro, alto: 900 };
 const CONTROL = 'http://127.0.0.1:18092/_control';
 const COMUNIDAD = 'lectura-e2e';
 const CLAVE = 'Clave-olt-e2e';
