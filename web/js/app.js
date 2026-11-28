@@ -28,6 +28,15 @@ const LOCALE = {
 
 const $ = (id) => document.getElementById(id);
 
+// El punto medio (·) que separa datos viene en un archivo de letra propio (ver css/app.css) y
+// el navegador recién lo pide cuando aparece uno: se pide al abrir, para que la primera ficha
+// no lo muestre un instante corrido.
+try {
+  document.fonts?.load('500 1em "Overpass Variable"', '·')?.catch(() => {});
+} catch {
+  // Sin esa parte del navegador: se carga al usarse.
+}
+
 // ---------------------------------------------------------------- utilidades
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -283,7 +292,9 @@ async function start() {
   });
   map.addControl(geolocate, 'top-right');
   map.addControl(new maplibregl.ScaleControl({ maxWidth: 110, unit: 'metric' }), 'bottom-left');
-  map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right');
+  // Las fuentes del mapa, tal como las arma MapLibre: plegables y con su propia mención
+  // (pasarle opciones propias le quita esa mención).
+  map.addControl(new maplibregl.AttributionControl(), 'bottom-right');
 
   geolocate.on('error', (err) => {
     if (!window.isSecureContext) {

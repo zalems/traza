@@ -841,10 +841,13 @@ miran, y con `barra.mjs` (escritorio y teléfono de 390 × 844, y a 360 px de
 ancho): que las dos barras entren en la pantalla, que con mouse los botones
 sean bajos y con dedos se puedan tocar, que los avisos no tapen los menús ni
 la leyenda, que la ficha no tape los botones del mapa, el aspecto claro y que
-se recuerde, y la página de entrada. Además se miraron una por una las
-pantallas en los dos aspectos, en escritorio y en teléfono. Falta verlo en un
-teléfono de verdad (el tamaño de la letra a la luz del día y que el iPhone no
-agrande la página al escribir en un campo) y en Safari y Firefox.
+se recuerde, la página de entrada, y que el punto medio que separa datos
+tenga su ancho. Además se miraron una por una las pantallas en los dos
+aspectos, en escritorio y en teléfono. Falta verlo en un teléfono de verdad
+(el tamaño de la letra a la luz del día y que el iPhone no agrande la página
+al escribir en un campo) y en Safari y Firefox (ahí, también el punto medio:
+si su archivo de letra no se cargara, se vería pegado a lo que sigue, como
+antes).
 
 No se pudo probar, y hay que mirarlo en el uso real:
 

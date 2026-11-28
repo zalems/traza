@@ -61,6 +61,43 @@ comprobar(/Formosa prueba/.test(await texto('#red-chip')) && (await caja('#red-c
 comprobar((await texto('#cuenta-nombre')) === 'prueba' || movil, 'y el de la sesión, quién entró');
 comprobar(await page.evaluate(() => getComputedStyle(document.querySelector('#barra')).borderTopWidth === '1px'), 'los paneles llevan borde de un pixel');
 
+// --- El punto medio que separa datos («6 clientes · 5 en línea») ocupa su lugar: la letra de la
+// interfaz lo trae como un signo sin ancho y quedaba pegado a lo que sigue.
+await page.waitForFunction(() => [...document.fonts].some((f) => /U\+B7/i.test(f.unicodeRange) && f.status === 'loaded'), null, { timeout: 8000 }).catch(() => {});
+const punto = await page.evaluate(() => {
+  const s = document.createElement('span');
+  s.style.cssText = 'position:fixed;left:0;top:0;white-space:pre;visibility:hidden';
+  document.body.append(s);
+  const medir = (t) => { s.textContent = t; return s.getBoundingClientRect().width; };
+  const r = { punto: medir('·'), espacio: medir(' '), entre: medir('a · b') - medir('a') - medir('b'),
+    cargada: [...document.fonts].some((f) => /U\+B7/i.test(f.unicodeRange) && f.status === 'loaded') };
+  s.remove();
+  return r;
+});
+comprobar(punto.cargada && punto.punto > 2 && punto.punto < 2 * punto.espacio && Math.abs(punto.entre - punto.punto - 2 * punto.espacio) < 0.6,
+  `el punto medio que separa datos tiene su ancho (${punto.punto.toFixed(1)} px, entre dos espacios de ${punto.espacio.toFixed(1)})`);
+
+// --- Las fuentes del mapa y la escala, abajo
+const pie = () => page.evaluate(() => {
+  const a = document.querySelector('.maplibregl-ctrl-attrib');
+  const e = document.querySelector('.maplibregl-ctrl-scale');
+  const ra = a.getBoundingClientRect();
+  const re = e.getBoundingClientRect();
+  return { texto: a.textContent, abierta: a.classList.contains('maplibregl-compact-show'), escala: getComputedStyle(e).visibility,
+    separadas: re.right <= ra.left || re.bottom <= ra.top, adentro: ra.left >= 0 && ra.right <= window.innerWidth && re.left >= 0 };
+});
+const fuentes = await pie();
+comprobar(/MapLibre/.test(fuentes.texto) && /Geográfico|OpenStreetMap|Esri/.test(fuentes.texto) && fuentes.abierta && fuentes.adentro,
+  'al abrir, las fuentes del mapa están a la vista, con la mención de MapLibre');
+if (movil) {
+  comprobar(fuentes.escala === 'hidden', 'en el teléfono ocupan el renglón de abajo, y mientras tanto la escala les deja el lugar');
+  await page.click('.maplibregl-ctrl-attrib-button');
+  const plegadas = await pie();
+  comprobar(!plegadas.abierta && plegadas.escala === 'visible' && plegadas.separadas, 'al plegarlas vuelve la escala, sin pisarse con su botón');
+} else {
+  comprobar(fuentes.escala === 'visible' && fuentes.separadas, 'en pantalla ancha entran las dos: la escala a la izquierda y las fuentes a la derecha');
+}
+
 // --- Las herramientas: con «Editar red» se muestran o se guardan, y se recuerda
 comprobar((await page.getAttribute('#editar-toggle', 'aria-pressed')) === 'true' && !(await caja('#herramientas')).oculto
   && await page.evaluate(() => document.body.classList.contains('editando')), 'al entrar, las herramientas de carga están a la vista');

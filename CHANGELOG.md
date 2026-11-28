@@ -35,12 +35,20 @@ nada de lo que se guarda ni de la API: es solo el visor.
   empalme (cabecera, pie, renglones de fibras y puertos más bajos, fibras
   dibujadas más finas), en el tablero de la OLT (cifras, pestañas, tablas y
   botones) y en la página de entrada.
+- **Los datos de un renglón, bien separados.** En toda la interfaz los datos
+  van separados por un punto medio ("6 clientes · 5 en línea"). La letra de la
+  interfaz (Overpass) trae ese signo sin ancho y el punto quedaba pegado a lo
+  que sigue ("6 clientes ·5 en línea"); pasaba desde la primera versión. Ahora
+  ese signo sale de un archivo de letra propio, de 1 KB, con el mismo dibujo y
+  su ancho (cómo se hizo, en `LICENCIAS.md`).
 - **En el mapa.** Los íconos de los elementos, los cables y los rótulos son un
   poco más chicos y de borde más fino. El zoom y la ubicación van abajo a la
   derecha y se corren al abrirse la ficha (en el teléfono quedan arriba,
   debajo de las barras, donde no los tapa la ficha); las fuentes del mapa
-  quedan en una pastilla que se despliega con su botón. La leyenda de la
-  señal va arriba a la izquierda y los avisos salen debajo de las barras.
+  quedan en una pastilla que se despliega con su botón (en el teléfono,
+  mientras está desplegada ocupa el renglón de abajo y la escala le deja el
+  lugar: vuelve al mover el mapa). La leyenda de la señal va arriba a la
+  izquierda y los avisos salen debajo de las barras.
 - **Ver toda la red.** Botón nuevo junto al buscador: encuadra todo lo
   cargado, sin que lo tapen las barras ni la ficha.
 - **En el teléfono.** El buscador es la lupa de la barra y se despliega sobre

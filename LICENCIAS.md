@@ -9,7 +9,23 @@
 | Protomaps Basemaps (estilos) | 5.7.2 | BSD de 3 cláusulas; diseño visual CC0 | `web/vendor/protomaps-basemaps-5.7.2/LICENSE.md` |
 | Tipografías Noto Sans (glifos del mapa) | commit en `web/assets/ASSETS_COMMIT` | SIL Open Font License 1.1 | `web/assets/fonts/OFL.txt` |
 | Íconos del mapa (sprites) | ídem | Derivados de tangrams/icons, licencia MIT | `web/vendor/protomaps-basemaps-5.7.2/LICENSE_DATA.md` |
-| Tipografía Overpass (interfaz) | 5.3.0 de Fontsource | SIL Open Font License 1.1 | `web/assets/ui/OFL-Overpass.txt` |
+| Tipografía Overpass (interfaz) | 5.3.0 de Fontsource, más un recorte propio con el punto medio (ver abajo) | SIL Open Font License 1.1 | `web/assets/ui/OFL-Overpass.txt` |
+
+**El punto medio de Overpass.** `web/assets/ui/overpass-punto-medio-wght-normal.woff2`
+es un recorte del archivo latino de Overpass que trae un solo signo, el punto
+medio (·), sin las tablas que lo tratan como un signo que se combina con la
+letra de al lado. Así lo trae la tipografía, para la l·l catalana, y por eso
+los navegadores lo dibujan sin ancho, pegado a lo que sigue; `web/css/app.css`
+declara el recorte último y es el que vale para ese carácter. Es una versión
+modificada de la tipografía y lleva su misma licencia; los dos archivos de
+Fontsource siguen como vinieron. Se hizo con fontTools 4.67:
+
+```bash
+pyftsubset overpass-latin-wght-normal.woff2 --unicodes=U+00B7 \
+  --layout-features='' --drop-tables+=GDEF,GPOS,GSUB --flavor=woff2 \
+  --no-recalc-timestamp --name-IDs='*' --notdef-outline \
+  --output-file=overpass-punto-medio-wght-normal.woff2
+```
 
 ## Software que descarga la instalación
 

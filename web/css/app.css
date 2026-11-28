@@ -23,6 +23,19 @@
     U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
+/* El punto medio (·) que separa datos en toda la interfaz. Overpass lo trata como un signo
+   que se combina con la letra de al lado (para la l·l catalana) y los navegadores lo dibujan
+   sin ancho, pegado a lo que sigue. Este archivo trae solo ese signo, con el mismo dibujo y
+   su ancho; como se declara último, es el que vale para ese carácter. */
+@font-face {
+  font-family: 'Overpass Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/ui/overpass-punto-medio-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+00B7;
+}
+
 /* El aspecto oscuro: el de siempre al abrir (index.html pone data-tema antes de dibujar). */
 :root {
   color-scheme: dark;
@@ -877,6 +890,21 @@ svg {
   color: var(--ink);
 }
 
+/* En el teléfono las fuentes desplegadas ocupan casi todo el renglón de abajo: mientras
+   están a la vista, la escala les deja el lugar (MapLibre las pliega con el primer
+   movimiento del mapa, y ahí vuelve la escala). */
+@media (max-width: 460px) {
+  /* (el ancho es el de lo escrito: aparte van su botón, el relleno y el borde, 38 px) */
+  .maplibregl-ctrl-attrib,
+  .maplibregl-ctrl-attrib.maplibregl-compact {
+    max-width: calc(100vw - 2 * var(--edge) - 38px - var(--safe-left) - var(--safe-right));
+  }
+
+  .maplibregl-map:has(.maplibregl-ctrl-attrib.maplibregl-compact-show) .maplibregl-ctrl-scale {
+    visibility: hidden;
+  }
+}
+
 .maplibregl-ctrl-attrib-button,
 .maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-button {
   background-color: transparent;
@@ -1552,6 +1580,11 @@ svg {
   overflow-y: auto;
   padding: 10px 12px 12px;
   overscroll-behavior: contain;
+}
+
+/* los renglones de texto de una ficha no dejan una palabra sola en el último */
+.ficha-cuerpo p {
+  text-wrap: pretty;
 }
 
 .ficha-sub {
@@ -4128,7 +4161,8 @@ button.integ-enlace:hover {
   background: var(--pozo);
   color: var(--ink);
   font: inherit;
-  font-weight: 650;
+  font-weight: 600;
+  font-size: 1rem;
 }
 
 .olt-acciones {
@@ -4165,8 +4199,9 @@ button.integ-enlace:hover {
   font-weight: 600;
 }
 
-/* el de la cabecera, del alto de los demás botones de la cabecera */
-.olt-actualizar {
+/* el de la cabecera y el que va al lado de un selector, del alto de sus vecinos */
+.olt-actualizar,
+.olt-selectores > button {
   min-height: var(--tap);
 }
 
