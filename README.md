@@ -1,4 +1,4 @@
-# Plataforma FTTH · kit 0.14.1
+# Plataforma FTTH · kit 0.15.0
 
 Plataforma web para registrar de forma gráfica el despliegue de redes FTTH:
 mapa de fondo, login, las herramientas para cargar la red (postes, cajas,
@@ -34,8 +34,8 @@ se consultan recién cuando alguien las elige.
 
 - **La pantalla.** Arriba, una barra: la red en uso, el buscador, "Ver toda la
   red" y, a la derecha, lo que se prende o se abre con un toque: **Señal**,
-  **OLT**, **Capas** (el mapa de base y las ortofotos), **Editar red** y la
-  sesión. Con "Editar red" prendido, debajo queda la fila de herramientas
+  **OLT**, **Filtros** (qué se ve y contar en una zona), **Capas** (el mapa de
+  base y las ortofotos), **Editar red** y la sesión. Con "Editar red" prendido, debajo queda la fila de herramientas
   para cargar (Ver, los siete tipos de elemento y Cable); apagado, el mapa
   queda limpio para mirar (se recuerda en cada navegador). La ficha de lo que
   se toca sale a la derecha (en el teléfono, desde abajo), y el zoom y la
@@ -44,6 +44,51 @@ se consultan recién cuando alguien las elige.
   botones son más altos, para el dedo. La página es **oscura**; en el menú de
   la sesión se pasa al aspecto **claro** (conviene en la calle, a pleno sol)
   y queda así en ese navegador.
+- **Filtros.** El menú "Filtros" de la barra dice cuántos elementos de cada
+  tipo hay en la red (y los metros de cada tipo de cable) y deja ocultar los
+  que estorban: destildando "Postes" o "Clientes" el mapa queda con las cajas,
+  las botellas y los cables. Lo oculto no se toca al tocar el mapa, tampoco
+  lleva la señal encima, y se recuerda en ese navegador; con algo oculto el
+  botón lo dice ("Filtros · 2"), y "Mostrar todo" vuelve atrás.
+- **Contar en una zona.** Desde el mismo menú, "Marcar una zona": con el
+  mouse se arrastra un rectángulo sobre el mapa (o se hace clic en dos
+  esquinas); en el teléfono se tocan dos esquinas opuestas. "Lo que se ve"
+  cuenta lo que está en la pantalla. La ficha de la zona dice cuántos nodos,
+  NAP, cajas, botellas, clientes, postes y reservas hay adentro; los metros de
+  cable tendido (los de la parte de cada cable que queda adentro), por tipo, y
+  los de fibra (cada cable por sus fibras); las bocas de las NAP (en total,
+  ocupadas, libres, cuántas NAP están llenas) y sus clientes en línea y sin
+  señal; los splitters y las uniones de las cartas; y la lista de las cajas,
+  cada una con sus bocas libres y un toque para ir a ella. Cuenta todo, se
+  vea o no en el mapa. "Copiar resumen" lo deja como texto para un mensaje.
+- **Traza al nodo.** En la ficha de una NAP, una caja, una botella o un
+  cliente, "Traza al nodo" marca en el mapa el camino hasta el nodo, como el
+  mapa de SmartOLT. Si las cartas de empalme llevan la luz de una OLT hasta
+  ahí, es la fibra de verdad, cada tramo con el color de su fibra: de qué
+  puerto PON sale, por qué cables y fibras pasa, por qué botellas y cajas, y
+  con cuánto llega (estimado). Si las fibras todavía no están unidas, es el
+  camino más corto por los cables dibujados, y lo dice; si ningún cable llega
+  al nodo, también lo dice. "Copiar" la deja como texto.
+- **Al pasar el mouse sobre una NAP** (en la computadora) sale un cartel con
+  sus bocas ocupadas y libres, su NAP de Wispro, la potencia promedio y la
+  lista de sus clientes, cada uno con su número de contrato, su puerto y la
+  potencia que recibe su ONT (de la OLT), o "sin señal". El puerto sale de
+  Wispro si la cuenta lo tiene cargado en el contrato; si no, de la carta de
+  empalme (la salida del splitter a la que está unida su bajada). Sobre una
+  caja, una botella o un nodo, su carta en números y de qué puerto le llega
+  la luz. En el teléfono, lo mismo está en la ficha que se abre al tocar.
+- **La ubicación de las cajas en Wispro.** La ficha de una NAP vinculada con
+  Wispro compara dónde está en el mapa con dónde la tiene Wispro: si está en
+  el mismo lugar lo dice; si está en otro, dice a cuántos metros y ofrece
+  "Llevar a la ubicación de Wispro" (la caja y los cables pegados a ella se
+  mueven); si Wispro no la tiene ubicada, "Copiar coordenadas para Wispro"
+  deja latitud y longitud listas para pegar en Wispro. Cualquier ficha tiene
+  "Copiar" junto a su posición. En una zona, la ficha dice cuántas cajas no
+  tiene ubicadas Wispro y cuántas están en otro lugar: se copian todas juntas
+  como tabla (caja, NAP de Wispro, latitud, longitud) o se traen todas a su
+  ubicación de Wispro, con confirmación. Traer las cajas de Wispro que todavía
+  no están en el mapa sigue siendo "Traer cajas y clientes de Wispro", en la
+  lista de redes. traza no escribe en Wispro: las coordenadas se pegan a mano.
 - **Redes.** El botón de la red, a la izquierda de la barra, muestra la red
   en uso; tocándolo se elige otra o se crea una nueva (un cliente, una
   localidad, un despliegue). Cada red tiene sus propios elementos y cables.
@@ -720,7 +765,10 @@ dónde se juntan los recorridos de varios clientes y, con una placa vinculada,
 la potencia que parte de lo que emite el puerto y el estado de la luz según
 lo que se lee de él) del visor, y
 `node pruebas/integracion.test.mjs` la medición virtual, la estabilidad y el
-resumen de cada caja, y `node pruebas/equipos.test.mjs` cómo se escribe un
+resumen de cada caja, `node pruebas/zona.test.mjs` lo que se cuenta en una
+zona (los metros de la parte de cada cable que queda adentro, las bocas, los
+splitters, las cajas lejos de su ubicación de Wispro), y
+`node pruebas/equipos.test.mjs` cómo se escribe un
 tráfico y dónde va cada slot en el frente de cada chasis (Node 20.19 o más
 nuevo; el de Debian 13 sirve).
 Las pruebas en navegador (Chromium con Playwright, contra una instalación de
@@ -850,6 +898,19 @@ aspectos, en escritorio y en teléfono. Falta verlo en un teléfono de verdad
 al escribir en un campo) y en Safari y Firefox (ahí, también el punto medio:
 si su archivo de letra no se cargara, se vería pegado a lo que sigue, como
 antes).
+
+Los filtros, contar en una zona, la traza al nodo, el cartel al pasar el
+mouse y la ubicación de las cajas en Wispro (0.15.0) se probaron con las
+pruebas de Node (`fibras.test.mjs` y `zona.test.mjs`), la de la API (los
+contratos de cada caja y el puerto de la NAP, si Wispro lo tiene) y en Chromium
+(`filtros.mjs`: escritorio, teléfono de 390 × 844 y aspecto claro) contra el
+Wispro y el panel de mentira: ocultar las NAP y que se recuerde, una zona
+arrastrando el mouse y con dos toques, "Lo que se ve", la traza por la fibra,
+por los cables y la que no llega, el cartel con los puertos de Wispro y los de
+la carta, traer una caja a su ubicación de Wispro (sola y desde una zona) y
+copiar sus coordenadas. Falta verlo con el Wispro de verdad: si alguna cuenta
+carga el puerto de la NAP en el contrato, con qué nombre lo entrega su API
+(traza busca `nap_port`, `nap_port_number` y `port_number`).
 
 No se pudo probar, y hay que mirarlo en el uso real:
 

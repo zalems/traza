@@ -11,6 +11,7 @@ const POLL_MS = 10000;
 const REINTENTO_MS = 8000;
 const ESPERA_CARGA_MS = 90000; // una red grande por 3G tarda en bajar
 const SIGNAL = '#e8590c';
+const ZONA = '#2f7bf6';
 const TINTA = '#16222c';
 
 const FONT_REGULAR = ['Noto Sans Regular'];
@@ -43,6 +44,8 @@ const anchoCable = (base) => {
 };
 
 const collection = (features) => ({ type: 'FeatureCollection', features });
+const CAPAS_ELEMENTOS = ['red-postes', 'red-elementos', 'red-elementos-etiquetas', 'red-postes-etiquetas'];
+const CAPAS_CABLES = ['red-cables-halo', 'red-cables', 'red-cables-proyectado', 'red-cables-etiquetas'];
 const punto = (coordinates, properties) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates } });
 
 export function setupRed({ map, maplibregl, usuario }) {
@@ -58,6 +61,9 @@ export function setupRed({ map, maplibregl, usuario }) {
     seleccion: null, // { clase: 'elemento' | 'cable', id }
   };
   const listeners = new Map();
+  // Lo que el menú de filtros oculta del mapa: tipos de elemento y de cable.
+  const ocultos = { elementos: new Set(), cables: new Set() };
+  const filtrosBase = new Map();
   let timer = null;
   let reintento = null;
   let ready = false;
@@ -79,9 +85,25 @@ export function setupRed({ map, maplibregl, usuario }) {
     map.addSource('red-elementos', { type: 'geojson', data: collection([]), promoteId: 'id' });
     map.addSource('red-dibujo', { type: 'geojson', data: collection([]) });
     map.addSource('red-recorrido', { type: 'geojson', data: collection([]) });
+    map.addSource('red-zona', { type: 'geojson', data: collection([]) });
 
     const add = (layer) => map.addLayer(layer, OVERLAY_ANCHOR);
     const halo = { 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 };
+
+    // La zona que se marca para contar lo que hay adentro: debajo de todo lo de la red.
+    add({
+      id: 'red-zona-relleno',
+      type: 'fill',
+      source: 'red-zona',
+      paint: { 'fill-color': ZONA, 'fill-opacity': 0.1 },
+    });
+    add({
+      id: 'red-zona-borde',
+      type: 'line',
+      source: 'red-zona',
+      layout: { 'line-join': 'round' },
+      paint: { 'line-color': ZONA, 'line-width': 2, 'line-dasharray': [3, 2] },
+    });
 
     add({
       id: 'red-cables-halo',
@@ -294,7 +316,11 @@ export function setupRed({ map, maplibregl, usuario }) {
       paint: { 'circle-radius': 9, 'circle-color': SIGNAL, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2.5 },
     });
 
+    // Los filtros de siempre de cada capa de la red, para sumarles lo que se oculta.
+    for (const id of [...CAPAS_ELEMENTOS, ...CAPAS_CABLES]) filtrosBase.set(id, map.getFilter(id) ?? null);
+
     ready = true;
+    aplicarOcultos();
     render();
     emit('capas');
   }
@@ -316,6 +342,44 @@ export function setupRed({ map, maplibregl, usuario }) {
     map.getSource('red-elementos').setData(collection([...state.elementos.values()]));
     map.getSource('red-cables').setData(collection([...state.cables.values()]));
     aplicarSeleccion();
+  }
+
+  // Suma a cada capa de la red el filtro de lo oculto (sin tocar el suyo).
+  function aplicarOcultos() {
+    if (!ready && !filtrosBase.size) return;
+    const poner = (capas, lista) => {
+      for (const id of capas) {
+        const base = filtrosBase.get(id);
+        const oculto = lista.size ? ['!', ['in', ['get', 'tipo'], ['literal', [...lista]]]] : null;
+        const filtro = base && oculto ? ['all', base, oculto] : (oculto ?? base);
+        map.setFilter(id, filtro);
+      }
+    };
+    poner(CAPAS_ELEMENTOS, ocultos.elementos);
+    poner(CAPAS_CABLES, ocultos.cables);
+  }
+
+  // Oculta tipos de elemento y de cable (el menú de filtros). Lo oculto no se toca en el mapa.
+  function ponerOcultos({ elementos = [], cables = [] } = {}) {
+    ocultos.elementos = new Set(elementos);
+    ocultos.cables = new Set(cables);
+    if (ready) aplicarOcultos();
+    emit('ocultos', { elementos: [...ocultos.elementos], cables: [...ocultos.cables] });
+  }
+
+  // Marca en el mapa la zona que se está contando: [oeste, sur, este, norte], o null.
+  function dibujarZona(caja) {
+    if (!ready) return;
+    if (!caja) {
+      map.getSource('red-zona').setData(collection([]));
+      return;
+    }
+    const [w, s, e, n] = caja;
+    map.getSource('red-zona').setData(collection([{
+      type: 'Feature',
+      properties: {},
+      geometry: { type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] },
+    }]));
   }
 
   function aplicarSeleccion() {
@@ -545,6 +609,7 @@ export function setupRed({ map, maplibregl, usuario }) {
       if (lng < w || lng > e || lat < s || lat > n) continue;
       const def = ELEMENTOS[f.properties.tipo];
       if (f.properties.tipo === 'poste' && z < 13) continue; // los postes no se ven a poco zoom
+      if (ocultos.elementos.has(f.properties.tipo)) continue; // lo oculto por los filtros no se toca
       const d = map.project([lng, lat]).dist(point) - ((def?.tam ?? 20) * escala) / 2;
       if (d <= radio && (d < bestDist || (d === bestDist && (def?.orden ?? 0) > (ELEMENTOS[best.properties.tipo]?.orden ?? 0)))) {
         best = f;
@@ -656,6 +721,9 @@ export function setupRed({ map, maplibregl, usuario }) {
     dibujar,
     resaltarRecorrido,
     limpiarRecorrido,
+    ponerOcultos,
+    ocultos: () => ({ elementos: [...ocultos.elementos], cables: [...ocultos.cables] }),
+    dibujarZona,
     nombres,
     cablesPegados,
     buscar,

@@ -389,10 +389,13 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
     const est = estadosVigentes();
     const features = [];
     const segs = s.cargada ? F.segmentosConLuz(s) : [];
+    // Lo que el menú de filtros oculta tampoco lleva la señal encima.
+    const ocultos = red.ocultos?.() ?? { elementos: [], cables: [] };
+    const cableOculto = (cable) => ocultos.cables.includes(cable.properties.tipo);
     hayTrafico = false;
     for (const seg of segs) {
       const cable = s.cables.get(seg.cable);
-      if (!cable) continue;
+      if (!cable || cableOculto(cable)) continue;
       const coords = cable.geometry.coordinates.slice(seg.desde, seg.hasta + 1);
       if (seg.sentido < 0) coords.reverse();
       if (coords.length < 2) continue;
@@ -411,7 +414,7 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
     if (s.cargada) {
       for (const t of F.sentidoDeRed(s)) {
         const cable = s.cables.get(t.cable);
-        if (!cable) continue;
+        if (!cable || cableOculto(cable)) continue;
         const coords = cable.geometry.coordinates.slice(t.desde, t.hasta + 1);
         if (t.sentido < 0) coords.reverse();
         if (coords.length >= 2) {
@@ -422,6 +425,7 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
     map.getSource('senal')?.setData({ type: 'FeatureCollection', features });
     const puntos = [];
     for (const [id, r] of resumenesDeCajas()) {
+      if (ocultos.elementos.includes('nap')) break;
       const texto = textoCaja(r);
       if (r.nivel === 'ninguno' && !texto) continue;
       puntos.push({ type: 'Feature', properties: { id, nivel: r.nivel, texto }, geometry: s.elementos.get(id).geometry });
@@ -603,6 +607,7 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
   }
 
   red.on('datos', () => programar());
+  red.on('ocultos', () => programar());
   red.on('cargada', () => {
     estados = new Map();
     F.ponerLecturas(red.state, []);
@@ -637,6 +642,9 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
     pedirTodo,
     // El resumen de una NAP (bocas y cómo reciben sus clientes) y el de todas, para la lista.
     caja: (id) => resumenesDeCajas().get(id) ?? null,
+    // Lo que llegó de Wispro para una caja (su NAP, con la ubicación, y sus contratos), o null.
+    entrada: (id) => (cajasDe !== null && cajasDe === red.state.red ? cajas.get(id) ?? null : null),
+    estado: (id) => estadosVigentes()?.get(id) ?? null,
     cajas: () => ({
       resumenes: resumenesDeCajas(),
       leido,

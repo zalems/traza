@@ -52,8 +52,10 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
                                        olts: las placas PON de cada OLT con lo que se lee de cada puerto
                                        (emite, ONT, en línea, caídas, tráfico), para las placas vinculadas
   GET    /api/integracion/cajas?red=ID|todas    cada NAP del mapa con su NAP de Wispro (bocas, contratos) y
-                                       la lectura de la ONT de cada contrato: {cajas: {ID: {nap, lecturas:
-                                       [{rx, estado, interfaz}], sin_lectura}}, leido, conectadas, errores}
+                                       la lectura de la ONT de cada contrato: {cajas: {ID: {nap (con su
+                                       ubicacion en Wispro), lecturas: [{rx, estado, interfaz}], sin_lectura,
+                                       contratos: [{id, numero, cliente, estado, puerto, rx, ont, interfaz}]}},
+                                       leido, conectadas, errores}
   GET    /api/olt?red=ID               el tablero de la OLT de la red, con lo que leyó el panel: onts (estado,
                                        potencia, última caída, contrato, cliente y caja del mapa), pon (ONT
                                        y en línea por puerto, potencia promedio y peor), resumen, novedades
@@ -2106,6 +2108,20 @@ def ubicacion(lat, lon):
     return [round(lo, 7), round(la, 7)]
 
 
+# Cómo puede llamar Wispro al puerto de la NAP donde está conectado un contrato (no todas las
+# cuentas lo cargan: en ALVATIC cada contrato tiene solo su NAP).
+CAMPOS_PUERTO_NAP = ("nap_port", "nap_port_number", "port_number")
+
+
+def puerto_nap(c: dict):
+    """El puerto de la NAP de un contrato de Wispro (1, 2…), si Wispro lo tiene; si no, None."""
+    for k in CAMPOS_PUERTO_NAP:
+        n = numero(c.get(k))
+        if n is not None and n.is_integer() and 0 <= n <= 1024:
+            return int(n)
+    return None
+
+
 def texto_corto(valor, limite: int):
     s = str(valor or "").strip()
     return s[:limite] or None
@@ -2488,6 +2504,7 @@ class DatosWispro:
             "sn": sn_canonico(c.get("ont_serial_number")),
             "interfaz": interfaz_pon(c.get("interface_gpon")),
             "nap": c.get("nap_id"),
+            "puerto": puerto_nap(c),
         }
 
 
@@ -4751,7 +4768,7 @@ class Integraciones:
                 nap, por = caja_de_wispro(dw, row)
                 if nap is None:
                     continue
-                lecturas, sin_lectura = [], 0
+                lecturas, sin_lectura, contratos = [], 0, []
                 for c in dw.por_nap.get(nap.get("id"), []):
                     sn = sn_canonico(c.get("ont_serial_number"))
                     numero = c.get("public_id") if isinstance(c.get("public_id"), int) else None
@@ -4760,8 +4777,14 @@ class Integraciones:
                         sin_lectura += 1
                     else:
                         lecturas.append({"rx": m["rx"], "estado": m["estado"], "interfaz": m["interfaz"]})
+                    # Cada contrato con su cliente (para el resumen de la caja al pasar el mouse).
+                    info = dw.contrato(c)
+                    contratos.append({"id": info["id"], "numero": info["numero"], "cliente": info["cliente"],
+                                      "estado": info["estado"], "puerto": info["puerto"],
+                                      "rx": m["rx"] if m else None, "ont": m["estado"] if m else None,
+                                      "interfaz": (m["interfaz"] if m else None) or info["interfaz"]})
                 out["cajas"][str(row["id"])] = {"nap": dw.nap(nap, None, por), "lecturas": lecturas,
-                                                "sin_lectura": sin_lectura}
+                                                "sin_lectura": sin_lectura, "contratos": contratos}
         return out
 
     @staticmethod

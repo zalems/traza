@@ -58,6 +58,20 @@ const numero = (x) => Math.abs(x).toFixed(1).replace('.', ',');
 const formatDb = (x) => `${numero(x)} dB`;
 const formatDbm = (x) => `${x < -0.05 ? '−' : ''}${numero(x)} dBm`;
 
+// Coordenadas como se cargan en Wispro (y en Google Maps): «latitud, longitud».
+export const textoCoordenadas = ([lng, lat]) => `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+
+// Distancia en metros entre dos puntos [lon, lat].
+export function metrosEntre(a, b) {
+  const rad = Math.PI / 180;
+  const dLat = (b[1] - a[1]) * rad;
+  const dLon = (b[0] - a[0]) * rad;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a[1] * rad) * Math.cos(b[1] * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(x)));
+}
+// Más cerca que esto, la caja está donde dice Wispro (las coordenadas de Wispro suelen ser aproximadas).
+export const MISMO_LUGAR_M = 8;
+
 // Estado de un contrato de Wispro, en palabras.
 const ESTADO_CONTRATO = { enabled: 'habilitado', alerted: 'alertado', degraded: 'degradado', disabled: 'deshabilitado' };
 const FRESCO_INTEGRACION_MS = 2 * 60 * 1000;
@@ -69,16 +83,18 @@ const mismoPon = (a, b) => {
 };
 
 export function setupFicha({ root, red, acciones }) {
-  let modo = null; // 'elemento' | 'cable' | 'redes' | 'recorrido' | 'form-elemento' | 'form-cable'
+  let modo = null; // 'elemento' | 'cable' | 'redes' | 'recorrido' | 'zona' | 'form-elemento' | 'form-cable'
   let actual = null;
 
   function cerrar() {
     const eraRecorrido = modo === 'recorrido';
+    const eraZona = modo === 'zona';
     root.hidden = true;
     root.replaceChildren();
     modo = null;
     actual = null;
     if (eraRecorrido) acciones.limpiarRecorrido();
+    if (eraZona) acciones.limpiarZona?.();
   }
 
   function abrir(nuevoModo, contenido, { titulo, chip, onCerrar, id = null }) {
@@ -86,6 +102,7 @@ export function setupFicha({ root, red, acciones }) {
     const mismo = !root.hidden && modo === nuevoModo && id !== null && root.dataset.id === String(id);
     const desplazamiento = mismo ? root.querySelector('.ficha-cuerpo')?.scrollTop ?? 0 : 0;
     if (modo === 'recorrido' && nuevoModo !== 'recorrido') acciones.limpiarRecorrido();
+    if (modo === 'zona' && nuevoModo !== 'zona') acciones.limpiarZona?.();
     modo = nuevoModo;
     root.dataset.id = id === null ? '' : String(id);
     const cerrarBtn = boton('', () => (onCerrar ?? acciones.cancelar)(), { class: 'ficha-cerrar', 'aria-label': 'Cerrar' });
@@ -99,6 +116,22 @@ export function setupFicha({ root, red, acciones }) {
     );
     root.hidden = false;
     root.querySelector('.ficha-cuerpo').scrollTop = desplazamiento;
+  }
+
+  // Copia un texto al portapapeles. Sin portapapeles (permiso, HTTP), el texto queda a la
+  // vista y elegido, debajo de `junto`, para copiarlo a mano.
+  async function copiar(texto, aviso, junto) {
+    try {
+      await navigator.clipboard.writeText(texto);
+      acciones.toast?.(aviso);
+    } catch {
+      const area = h('textarea.ficha-copia', { readonly: true, rows: String(Math.min(8, texto.split('\n').length + 1)), 'aria-label': 'Texto para copiar' });
+      area.value = texto;
+      junto?.parentElement?.querySelector(':scope > textarea.ficha-copia')?.remove();
+      junto?.after(area);
+      area.focus();
+      area.select();
+    }
   }
 
   // ------------------------------------------------------------ campos
@@ -722,6 +755,39 @@ export function setupFicha({ root, red, acciones }) {
     });
   }
 
+  // Dónde tiene Wispro la caja, comparado con el mapa: si no la tiene, se copian las
+  // coordenadas del mapa para cargarlas en Wispro; si está en otro lugar, se puede traer
+  // la caja a la ubicación de Wispro (o copiar la del mapa para corregir Wispro).
+  function ubicacionWispro(feature, nap) {
+    const aca = feature.geometry.coordinates;
+    const nombre = nap.nombre || 'la NAP';
+    const copiarAca = (texto) => boton(texto, (ev) => copiar(textoCoordenadas(aca),
+      `Coordenadas de ${feature.properties.nombre || 'la caja'} copiadas: pegalas en ${nombre} de Wispro`, ev.currentTarget.parentElement),
+    { class: 'integ-mini', title: 'Copiar latitud y longitud del mapa, para cargarlas en Wispro' });
+    if (!nap.ubicacion) {
+      return h('div.integ-ubicacion', {},
+        h('p.ficha-sub', { text: `Wispro no tiene la ubicación de ${nombre}.` }),
+        h('div.integ-ubicacion-acciones', {}, copiarAca('Copiar coordenadas para Wispro')));
+    }
+    const lejos = metrosEntre(aca, nap.ubicacion);
+    if (lejos < MISMO_LUGAR_M) return h('p.ficha-nota', { text: 'Está en el mismo lugar que en Wispro.' });
+    const enCurso = { v: false };
+    const traer = boton('Llevar a la ubicación de Wispro', async (ev) => {
+      if (enCurso.v) return;
+      enCurso.v = true;
+      ev.currentTarget.disabled = true;
+      ev.currentTarget.textContent = 'Moviendo…';
+      try {
+        await acciones.llevarA(feature, nap.ubicacion);
+      } finally {
+        enCurso.v = false;
+      }
+    }, { class: 'integ-mini', title: `Mover la caja (y los cables pegados a ella) a ${textoCoordenadas(nap.ubicacion)}` });
+    return h('div.integ-ubicacion', {},
+      h('p.ficha-sub', { text: `En Wispro está a ${formatLargo(lejos)} de acá (${textoCoordenadas(nap.ubicacion)}).` }),
+      h('div.integ-ubicacion-acciones', {}, traer, copiarAca('Copiar las del mapa para Wispro')));
+  }
+
   function vistaNap(feature, entrada) {
     const d = entrada.datos;
     const errores = d.errores?.length ? h('ul.integ-errores', {}, ...d.errores.map((e) => h('li', { text: e }))) : null;
@@ -781,6 +847,7 @@ export function setupFicha({ root, red, acciones }) {
     return [
       cabeceraInteg(`En Wispro: ${d.nap.nombre}`, cambiar),
       h('p.ficha-sub', { text: sub }),
+      ubicacionWispro(feature, d.nap),
       errorAlActualizar(entrada),
       medida,
       avisos.length || bien ? h('ul.integ-avisos', {}, ...avisos.map((t) => h('li', { text: t })), bien ? h('li.bien', { text: bien }) : null) : null,
@@ -1009,7 +1076,9 @@ export function setupFicha({ root, red, acciones }) {
       carta ? fila('Carta de empalme', carta.texto) : null,
       ...(carta?.equiposTexto ?? []).map((t) => fila('Equipo', t)),
       fila('Notas', props.notas),
-      fila('Posición', `${lat.toFixed(6)}, ${lng.toFixed(6)}`),
+      fila('Posición', textoCoordenadas([lng, lat]), boton('Copiar', (ev) => copiar(textoCoordenadas([lng, lat]),
+        'Coordenadas copiadas: pegalas en Wispro o en un mensaje', ev.currentTarget.closest('.fila')),
+      { class: 'integ-mini ficha-copiar', title: 'Copiar las coordenadas (latitud, longitud)', 'aria-label': 'Copiar las coordenadas' })),
     );
     const cables = pegados.length
       ? h('div.ficha-lista', {},
@@ -1036,7 +1105,11 @@ export function setupFicha({ root, red, acciones }) {
       props.tipo === 'nap' ? integ : null,
       cables,
       firma(props),
-      conCarta ? botones(boton('Carta de empalme', () => acciones.abrirCarta(feature), { class: 'primario' })) : null,
+      conCarta || props.tipo === 'cliente' ? botones(
+        conCarta ? boton('Carta de empalme', () => acciones.abrirCarta(feature), { class: 'primario' }) : null,
+        props.tipo !== 'nodo' ? boton('Traza al nodo', () => acciones.verTraza(feature.id),
+          { title: 'El camino de la fibra desde acá hasta el nodo, marcado en el mapa' }) : null,
+      ) : null,
       botones(
         boton('Editar', () => formElemento({ tipo: props.tipo, feature }), { class: conCarta ? null : 'primario' }),
         boton('Mover', () => acciones.moverElemento(feature)),
@@ -1457,6 +1530,233 @@ export function setupFicha({ root, red, acciones }) {
       ),
     ].filter(Boolean), { titulo: 'Lo que alimenta el puerto', chip: F.etiquetaPuerto(equipo, 's', n, F.nombreOlt(s, equipo)), id: `p${equipo.id}:${n}` });
     actual = { puerto: { equipo: equipo.id, n } };
+  }
+
+  // La traza de un elemento hasta el nodo (queda marcada en el mapa): por la fibra, si
+  // las cartas llevan la luz de una OLT hasta acá; si no, por los cables dibujados.
+  function verTraza({ elementoId, traza, volver }) {
+    const s = red.state;
+    const nombre = (id) => F.nombreElemento(s, id);
+    const el = s.elementos.get(elementoId);
+    const titulo = el?.properties.nombre || 'Elemento';
+    const conNombre = (id) => {
+      const tipo = s.elementos.get(id)?.properties.tipo;
+      return tipo && tipo !== 'poste' && tipo !== 'reserva';
+    };
+    // Los pedazos seguidos de un mismo cable (y la misma fibra) van juntos: los postes no se nombran.
+    const tramos = [];
+    for (const t of traza.tramos) {
+      const previo = tramos.at(-1);
+      if (previo && previo.cable === t.cable && previo.fibra === t.fibra && !conNombre(t.desde)) {
+        previo.metros += t.metros;
+        previo.hasta = t.hasta;
+        previo.pasaPor.push(...(t.pasaPor ?? []));
+      } else {
+        tramos.push({ ...t, pasaPor: [...(t.pasaPor ?? [])] });
+      }
+    }
+    const lineas = [];
+    const pasos = [];
+    if (traza.via) {
+      pasos.push(h('li.rec-paso.rec-fin', {}, h('strong', { text: nombre(traza.nodo) }),
+        h('small', { text: traza.raiz ? F.etiquetaPuerto(s.equipos.get(traza.raiz.olt), 's', traza.raiz.puerto,
+          F.nombreOlt(s, s.equipos.get(traza.raiz.olt))) : 'Nodo' })));
+      lineas.push(`${nombre(traza.nodo)}${traza.raiz ? ` (${F.etiquetaPuerto(s.equipos.get(traza.raiz.olt), 's', traza.raiz.puerto, F.nombreOlt(s, s.equipos.get(traza.raiz.olt)))})` : ''}`);
+      for (const t of tramos) {
+        const cable = s.cables.get(t.cable)?.properties;
+        const colores = t.fibra ? F.coloresDeTramo(s, { cable: t.cable, fibra: t.fibra }) : { color: null, tubo: null };
+        const que = cable ? `${cable.nombre || 'Cable'}${t.fibra ? ` · ${F.etiquetaFibra(cable, t.fibra)}` : ` · ${cable.fibras} F`}` : 'Cable borrado';
+        const pasa = t.pasaPor.filter(conNombre);
+        const sub = [formatLargo(t.metros), pasa.length ? `pasa por ${pasa.map(nombre).join(', ')}` : ''].filter(Boolean).join(' · ');
+        const color = colores.color ? `--c:${colores.color.hex};--t:${(colores.tubo ?? colores.color).hex};--m:${colores.color.marca ?? '#1c1c1c'}` : null;
+        pasos.push(h(`li.rec-paso.rec-tramo${colores.color?.marcas ? '.rec-marca' : ''}`, { style: color },
+          h('strong', {}, colores.color ? h(`span.punto${marcasClase(colores.color)}`, { style: estiloColor(colores.color), 'aria-hidden': 'true' }) : null, que),
+          h('small', { text: sub })));
+        lineas.push(`  ${que} · ${sub}`);
+        if (conNombre(t.hasta) || t.hasta === elementoId) {
+          const ultimo = t.hasta === elementoId;
+          pasos.push(h(`li.rec-paso.${ultimo ? 'rec-fin' : 'rec-union'}`, {}, h('strong', { text: nombre(t.hasta) }),
+            h('small', { text: ELEMENTOS[s.elementos.get(t.hasta)?.properties.tipo]?.nombre ?? '' })));
+          lineas.push(nombre(t.hasta));
+        }
+      }
+    }
+    const intermedios = traza.elementos.slice(1, -1).filter(conNombre);
+    let cabecera;
+    let aviso = null;
+    if (traza.via === 'fibra') {
+      const raiz = s.equipos.get(traza.raiz.olt);
+      const pot = Number.isFinite(traza.potencia) ? ` · llega con ≈ ${formatDbm(traza.potencia)}` : '';
+      cabecera = `Por la fibra: ${formatLargo(traza.metros)} desde ${nombre(traza.nodo)}${raiz ? `, ${F.etiquetaPuerto(raiz, 's', traza.raiz.puerto, F.nombreOlt(s, raiz))}` : ''}${pot}.`;
+      if (traza.puertos > 1) aviso = `A ${titulo} le llega luz de ${traza.puertos} puertos PON: se muestra el que llega con menos pérdida.`;
+    } else if (traza.via === 'cables') {
+      cabecera = `Por los cables: ${formatLargo(traza.metros)} hasta ${nombre(traza.nodo)}.`;
+      aviso = 'Las cartas de empalme todavía no llevan la luz de una OLT hasta acá: es el camino más corto por los cables dibujados. Al unir las fibras en las cartas, la traza sigue la fibra de verdad.';
+    } else if (el?.properties.tipo === 'nodo') {
+      cabecera = `${titulo} es un nodo.`;
+    } else {
+      cabecera = `${titulo} no llega a ningún nodo por los cables dibujados.`;
+      aviso = 'Falta dibujar (o pegar a los elementos) algún cable entre esta caja y el nodo.';
+    }
+    const texto = [`Traza de ${titulo} al nodo`, cabecera, ...(lineas.length ? ['', ...lineas] : [])].join('\n');
+    const copiarBtn = traza.via ? boton('Copiar', (ev) => copiar(texto, 'Traza copiada: pegala en un mensaje', ev.currentTarget.parentElement),
+      { title: 'Copiar la traza como texto' }) : null;
+    abrir('recorrido', [
+      h('p.rec-balance', { text: cabecera }),
+      intermedios.length ? h('p.ficha-sub', { text: `Pasa por ${intermedios.map(nombre).join(', ')}.` }) : null,
+      aviso ? h('p.ficha-nota', { text: aviso }) : null,
+      pasos.length ? h('ol.recorrido.traza', {}, ...pasos) : null,
+      botones(
+        volver ? boton(`Volver a ${titulo}`, volver, { class: 'primario' }) : null,
+        copiarBtn,
+        boton('Cerrar', () => acciones.cancelar()),
+      ),
+    ].filter(Boolean), { titulo: 'Traza al nodo', chip: titulo, id: `t${elementoId}` });
+    actual = { traza: { elementoId } };
+  }
+
+  // ---------------------------------------------------------------- zona
+
+  // Lo que hay en una zona del mapa (queda marcada mientras se ve): cuántos elementos de
+  // cada tipo, metros de cable y de fibra, las bocas de las NAP, splitters y uniones, y
+  // las cajas que no están donde dice Wispro (para traerlas o para copiar sus coordenadas).
+  function verZona({ resumen: r, vista = false, ocultos = { elementos: [], cables: [] } }) {
+    const km2 = r.superficie / 1e6;
+    const tam = km2 >= 0.1 ? `${km2.toFixed(2).replace('.', ',')} km²` : `${Math.round(r.superficie / 100) * 100} m²`;
+    const contar = (n, uno, varios) => (n ? plural(n, uno, varios) : null);
+    const e = r.elementos;
+    const oculto = (clase, tipo) => (ocultos[clase] ?? []).includes(tipo) ? h('small.zona-oculto', { text: ' (oculto en el mapa)' }) : null;
+    const filaZ = (label, valor, clase, tipo) => (valor ? h('div.fila', {}, h('dt', { text: label }), h('dd', {}, String(valor), oculto(clase, tipo))) : null);
+    const lineas = [];
+    const elementos = h('dl.ficha-datos', {},
+      filaZ('Nodos', e.nodo, 'elementos', 'nodo'),
+      filaZ('NAP', e.nap, 'elementos', 'nap'),
+      filaZ('Cajas', e.caja, 'elementos', 'caja'),
+      filaZ('Botellas', e.botella, 'elementos', 'botella'),
+      filaZ('Clientes', e.cliente, 'elementos', 'cliente'),
+      filaZ('Postes', e.poste, 'elementos', 'poste'),
+      filaZ('Reservas', e.reserva ? `${e.reserva}${r.reservaMetros ? ` · ${formatLargo(r.reservaMetros)} de cable` : ''}` : 0, 'elementos', 'reserva'));
+    for (const [t, label] of [['nodo', 'Nodos'], ['nap', 'NAP'], ['caja', 'Cajas'], ['botella', 'Botellas'], ['cliente', 'Clientes'], ['poste', 'Postes'], ['reserva', 'Reservas']]) {
+      if (e[t]) lineas.push(`${label}: ${e[t]}`);
+    }
+    const porTipo = Object.entries(r.cables).filter(([, x]) => x.metros > 0);
+    const cables = h('dl.ficha-datos', {},
+      r.metros > 0 ? fila('Cable tendido', formatLargo(r.metros)) : null,
+      ...porTipo.map(([t, x]) => filaZ(`· ${CABLES[t]?.label ?? t}`, `${formatLargo(x.metros)} (${plural(x.cables, 'cable', 'cables')})`, 'cables', t)),
+      r.fibraMetros > 0 ? fila('Fibra', `${formatLargo(r.fibraMetros)} (cada cable por sus fibras)`) : null);
+    if (r.metros > 0) {
+      lineas.push(`Cable tendido: ${formatLargo(r.metros)} (${porTipo.map(([t, x]) => `${CABLES[t]?.label ?? t} ${formatLargo(x.metros)}`).join(', ')})`);
+      lineas.push(`Fibra: ${formatLargo(r.fibraMetros)}`);
+    }
+    const b = r.bocas;
+    const c = r.clientesNap;
+    let bocas = null;
+    if (b.cajas) {
+      const partes = [];
+      if (b.capacidad) partes.push(`${b.capacidad} en total`, `${b.ocupadas} ocupadas`, `${b.libres} libres`);
+      else if (b.ocupadas) partes.push(`${b.ocupadas} ocupadas`);
+      if (b.llenas) partes.push(plural(b.llenas, 'NAP llena', 'NAP llenas'));
+      if (b.deMas) partes.push(`${plural(b.deMas, 'cliente', 'clientes')} de más en NAP sobrecargadas`);
+      const sinDato = b.sinDato ? `${plural(b.sinDato, 'NAP no dice', 'NAP no dicen')} cuántas bocas tiene${b.sinDato === 1 ? '' : 'n'}.` : null;
+      const cli = c.clientes ? [`${c.clientes} en las NAP`, c.conLectura ? `${c.enLinea} en línea` : null, c.sinSenal ? `${c.sinSenal} sin señal` : null]
+        .filter(Boolean).join(' · ') : null;
+      bocas = h('div', {},
+        h('dl.ficha-datos', {}, partes.length ? fila('Bocas', partes.join(' · ')) : null, cli ? fila('Clientes', cli) : null),
+        sinDato ? h('p.ficha-nota', { text: sinDato }) : null);
+      if (partes.length) lineas.push(`Bocas: ${partes.join(', ')}`);
+      if (cli) lineas.push(`Clientes en las NAP: ${cli.replaceAll(' · ', ', ')}`);
+    }
+    const spl = Object.entries(r.splitters).sort((x, y) => y[1] - x[1]);
+    const nSpl = spl.reduce((a, [, n]) => a + n, 0);
+    const carta = nSpl || r.uniones.fusiones || r.uniones.conectores || r.olts
+      ? h('dl.ficha-datos', {},
+        nSpl ? fila('Splitters', `${nSpl} (${spl.map(([k, n]) => `${n} de ${k}`).join(', ')})`) : null,
+        r.olts ? fila('Placas de OLT', r.olts) : null,
+        r.uniones.fusiones || r.uniones.conectores ? fila('Uniones', [contar(r.uniones.fusiones, 'fusión', 'fusiones'), contar(r.uniones.conectores, 'conector', 'conectores')].filter(Boolean).join(' · ')) : null)
+      : null;
+    if (nSpl) lineas.push(`Splitters: ${nSpl} (${spl.map(([k, n]) => `${n} de ${k}`).join(', ')})`);
+
+    // Wispro: las cajas que no tiene ubicadas o que están en otro lugar.
+    let wispro = null;
+    if (r.conWispro) {
+      const sin = r.sinUbicacionWispro;
+      const lejos = r.lejosDeWispro;
+      const acc = h('div.ficha-acciones.zona-wispro-acciones');
+      if (sin.length) {
+        acc.append(boton(`Copiar coordenadas de ${sin.length === 1 ? 'la que falta' : `las ${sin.length} que faltan`}`,
+          (ev) => copiar(acciones.tablaCoordenadas(sin), 'Coordenadas copiadas: pegalas en una planilla o cargalas en Wispro', ev.currentTarget.parentElement),
+          { title: 'Nombre, NAP de Wispro, latitud y longitud de cada una (separados por tabulaciones)' }));
+      }
+      const confirmar = h('div.ficha-confirmar', { hidden: true });
+      if (lejos.length) {
+        acc.append(boton(`Llevar ${lejos.length === 1 ? 'la que está' : `las ${lejos.length} que están`} en otro lugar a la de Wispro`, () => {
+          confirmar.replaceChildren(
+            h('p', { text: `¿Mover ${plural(lejos.length, 'caja', 'cajas')} a la ubicación que tiene${lejos.length === 1 ? '' : 'n'} en Wispro? Los cables pegados a cada una se mueven con ella.` }),
+            h('ul.zona-lista', {}, ...lejos.slice(0, 12).map((x) => h('li', { text: `${x.nombre}: ${formatLargo(x.lejos)}` }))),
+            botones(
+              boton('Sí, moverlas', async (ev) => {
+                for (const btn of confirmar.querySelectorAll('button')) btn.disabled = true;
+                ev.currentTarget.textContent = 'Moviendo…';
+                await acciones.llevarVariasAWispro(lejos);
+              }, { class: 'primario' }),
+              boton('No', () => { confirmar.hidden = true; }),
+            ),
+          );
+          confirmar.hidden = false;
+          confirmar.scrollIntoView({ block: 'nearest' });
+        }));
+      }
+      acc.append(boton('Copiar coordenadas de todas', (ev) => copiar(acciones.tablaCoordenadas(r.cajasLista), 'Coordenadas de las cajas copiadas',
+        ev.currentTarget.parentElement), { title: 'Nombre, NAP de Wispro, latitud y longitud de cada caja de la zona' }));
+      const texto = [
+        sin.length ? `${plural(sin.length, 'caja no tiene', 'cajas no tienen')} ubicación en Wispro` : null,
+        lejos.length ? `${plural(lejos.length, 'está', 'están')} en otro lugar que en Wispro (a ${formatLargo(Math.min(...lejos.map((x) => x.lejos)))} o más)` : null,
+      ].filter(Boolean);
+      wispro = h('div.zona-wispro', {},
+        h('h3.zona-titulo', { text: 'Ubicación en Wispro' }),
+        h('p.ficha-sub', { text: texto.length ? `${texto.join('; ')}.` : `Las ${plural(r.conWispro, 'caja', 'cajas')} de Wispro están donde dice Wispro.` }),
+        acc, confirmar);
+    } else if (r.cajasLista.length) {
+      wispro = botones(boton('Copiar coordenadas de las cajas', (ev) => copiar(acciones.tablaCoordenadas(r.cajasLista), 'Coordenadas de las cajas copiadas',
+        ev.currentTarget.parentElement), { title: 'Nombre, latitud y longitud de cada caja de la zona' }));
+    }
+
+    const LIMITE = 60;
+    const cajas = r.cajasLista.length
+      ? h('div.ficha-lista', {},
+        h('p.ficha-sub', { text: `${plural(r.cajasLista.length, 'caja', 'cajas')} en la zona${r.cajasLista.length > LIMITE ? ` (las primeras ${LIMITE})` : ''}` }),
+        h('ul.zona-cajas', {}, ...r.cajasLista.slice(0, LIMITE).map((x) => {
+          const libres = x.resumen?.libres;
+          const extra = [
+            libres === null || libres === undefined ? null : (libres === 0 ? 'llena' : `${libres} ${libres === 1 ? 'libre' : 'libres'}`),
+            x.wispro && !x.wispro.ubicacion ? 'sin ubicación en Wispro' : null,
+            x.lejos !== null && x.lejos >= MISMO_LUGAR_M ? `a ${formatLargo(x.lejos)} de Wispro` : null,
+          ].filter(Boolean).join(' · ');
+          return h('li', {}, boton(x.nombre, () => acciones.irAElemento(x.id), { class: 'enlace' }), extra ? h('small', { text: ` ${extra}` }) : null);
+        })))
+      : null;
+    const nada = !Object.values(e).some(Boolean) && !r.metros;
+    const texto = [`Zona de ${tam}`, ...lineas].join('\n');
+    abrir('zona', [
+      h('p.ficha-sub', { text: `${vista ? 'Lo que se ve en la pantalla' : 'Zona marcada'}: ${tam}.` }),
+      nada ? h('p.ficha-sub', { text: 'No hay nada de la red en esta zona.' }) : null,
+      elementos.childElementCount ? elementos : null,
+      cables.childElementCount ? h('h3.zona-titulo', { text: 'Cables' }) : null,
+      cables.childElementCount ? cables : null,
+      bocas ? h('h3.zona-titulo', { text: 'NAP' }) : null,
+      bocas,
+      carta ? h('h3.zona-titulo', { text: 'Cartas de empalme' }) : null,
+      carta,
+      wispro,
+      cajas,
+      botones(
+        boton('Otra zona', () => acciones.otraZona(), { class: 'primario' }),
+        nada ? null : boton('Copiar resumen', (ev) => copiar(texto, 'Resumen copiado: pegalo en un mensaje', ev.currentTarget.parentElement)),
+        boton('Cerrar', () => acciones.cancelar()),
+      ),
+      h('p.ficha-nota', { text: 'Cuenta todo lo que hay en la zona, se vea o no en el mapa. Los metros de cable son los de la parte de cada cable que queda adentro.' }),
+    ].filter(Boolean), { titulo: 'Zona', chip: tam, id: `z${r.caja.map((x) => x.toFixed(6)).join(',')}` });
+    actual = { zona: r.caja };
   }
 
   // -------------------------------------------------------------- redes
@@ -2087,6 +2387,8 @@ export function setupFicha({ root, red, acciones }) {
     verCable,
     verRecorrido,
     verPuerto,
+    verTraza,
+    verZona,
     redes,
     usuarios,
     importarWispro,

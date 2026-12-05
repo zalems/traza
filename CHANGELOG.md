@@ -1,5 +1,53 @@
 # Cambios
 
+## 0.15.0 · 05/12/2026
+
+Lo que el mapa de SmartOLT tiene y traza no tenía: la traza de una caja al
+nodo, filtrar lo que se ve, contar lo que hay en una zona, el cartel de una
+NAP al pasar el mouse, y la ubicación de las cajas comparada con Wispro.
+Cambia el visor y, en la API, la lista de las cajas (suma los contratos de
+cada una); la base no cambia.
+
+- **Traza al nodo.** En la ficha de una NAP, una caja, una botella o un
+  cliente, el botón "Traza al nodo" marca en el mapa el camino hasta el nodo
+  y la ficha lo cuenta: si las cartas de empalme llevan la luz de una OLT
+  hasta ahí, es la fibra de verdad (de qué puerto PON sale, por qué cables y
+  fibras, por qué botellas y cajas pasa y con cuánto llega); si las fibras
+  todavía no están unidas, el camino más corto por los cables dibujados, y
+  lo dice; si no hay cables hasta el nodo, también. Se copia como texto.
+- **Filtros.** Un menú nuevo en la barra: cuántos elementos de cada tipo hay
+  en la red y cuántos metros de cada tipo de cable, con una casilla para
+  ocultar cada uno del mapa (lo oculto no se toca ni lleva la señal encima).
+  Se recuerda en el navegador; el botón avisa cuántos tipos hay ocultos.
+- **Contar en una zona.** Desde el menú de filtros: un rectángulo que se
+  arrastra con el mouse (o dos esquinas, con el dedo), o lo que se ve en la
+  pantalla. La ficha de la zona dice cuántos nodos, NAP, cajas, botellas,
+  clientes, postes y reservas hay; los metros de cable que quedan adentro,
+  por tipo, y los de fibra; las bocas de las NAP (en total, ocupadas, libres,
+  NAP llenas) y sus clientes en línea; los splitters y las uniones; y la
+  lista de las cajas. Se copia como texto.
+- **El cartel de una NAP al pasar el mouse** (en la computadora): sus bocas
+  ocupadas y libres, su NAP de Wispro, la potencia promedio y cada cliente
+  con su contrato, su puerto y la potencia que recibe su ONT. El puerto sale
+  de Wispro si la cuenta lo carga en el contrato; si no, de la carta.
+- **La ubicación de las cajas en Wispro.** La ficha de una NAP dice si está
+  donde la tiene Wispro, a cuántos metros si no, y la trae a esa ubicación
+  con un toque (los cables pegados la siguen); si Wispro no la tiene ubicada,
+  copia latitud y longitud para cargarlas en Wispro. Cualquier ficha copia
+  su posición. En una zona: las cajas que Wispro no tiene ubicadas o tiene en
+  otro lugar, para copiarlas todas como tabla o traerlas todas juntas.
+- **API.** `GET /api/integracion/cajas` suma, por caja, sus contratos (número,
+  cliente, estado, puerto de la NAP si Wispro lo tiene, y la lectura de su
+  ONT). La ubicación de la NAP en Wispro ya venía.
+- **Arreglos de paso.** Con un menú de la barra abierto, la barra va encima
+  de la ficha (en la computadora el menú de capas podía quedar debajo de la
+  ficha; en el teléfono, debajo de la hoja que sube).
+- Probado: 83 pruebas de Python, 4 de Node (`zona.test.mjs` nueva y la traza
+  en `fibras.test.mjs`) y 19 corridas en Chromium (`filtros.mjs` nueva, en
+  escritorio, teléfono y aspecto claro; las de antes, sin cambios). No
+  probado contra el Wispro de verdad: si alguna cuenta carga el puerto de la
+  NAP en el contrato, con qué nombre lo entrega su API.
+
 ## 0.14.1 · 28/11/2026 · commit 37e6d8b
 
 Un arreglo de 0.14.0 para las pantallas táctiles, encontrado al revisar las

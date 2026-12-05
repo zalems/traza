@@ -1141,6 +1141,17 @@ class IntegracionesTest(unittest.TestCase):
                          [("offline", None), ("online", -25.53), ("online", -21.3)])
         self.assertEqual({x["interfaz"] for x in caja["lecturas"]}, {"0/19/3"})
         self.assertEqual(caja["sin_lectura"], 2)
+        # Cada contrato con su cliente, su estado y la lectura de su ONT (para el resumen al pasar el mouse);
+        # la ubicación de la NAP en Wispro, para compararla con la del mapa.
+        self.assertEqual(caja["nap"]["ubicacion"], [-58.166, -26.18])
+        por_numero = {x["numero"]: x for x in caja["contratos"]}
+        self.assertEqual(sorted(por_numero), [391, 392, 394, 395, 405])
+        self.assertEqual((por_numero[391]["cliente"], por_numero[391]["rx"], por_numero[391]["ont"], por_numero[391]["interfaz"]),
+                         ("Gómez, Ana", -21.3, "online", "0/19/3"))
+        self.assertEqual((por_numero[405]["rx"], por_numero[405]["ont"]), (None, "offline"))
+        self.assertEqual((por_numero[394]["estado"], por_numero[394]["rx"], por_numero[394]["ont"]), ("disabled", None, None))
+        self.assertTrue(all(x["puerto"] is None for x in caja["contratos"]))  # estos contratos no tienen puerto
+        self.assertNotIn("pppoe_password", json.dumps(caja))
         # Sin el panel quedan las bocas; sin Wispro no hay nada que decir.
         solo_wispro, nap2 = self.red_con_caja("Cajas B")
         self.configurar(solo_wispro, panel=False)
@@ -1389,6 +1400,18 @@ class IntegracionesTest(unittest.TestCase):
         self.assertEqual(api.puntos_panel({"points": "x"}), [])
         self.assertEqual((api.momento("2026-10-14T13:00:00Z"), api.momento("2026-10-14T13:00:00"), api.momento(""), api.momento(True)),
                          (1791982800.0, 1791982800.0, None, None))
+
+
+class PuertoNapTest(unittest.TestCase):
+    def test_puerto_de_la_nap(self):
+        """El puerto de la NAP de un contrato, si la cuenta de Wispro lo carga (con el nombre que sea)."""
+        self.assertEqual(api.puerto_nap({"nap_port": 5}), 5)
+        self.assertEqual(api.puerto_nap({"nap_port": "7"}), 7)
+        self.assertEqual(api.puerto_nap({"nap_port_number": 0}), 0)
+        self.assertEqual(api.puerto_nap({"port_number": "3"}), 3)
+        for malo in ({}, {"nap_port": None}, {"nap_port": ""}, {"nap_port": "P5"}, {"nap_port": 2.5},
+                     {"nap_port": -1}, {"nap_port": True}, {"nap_port": 5000}):
+            self.assertIsNone(api.puerto_nap(malo), malo)
 
 
 if __name__ == "__main__":

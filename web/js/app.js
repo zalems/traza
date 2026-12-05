@@ -491,7 +491,13 @@ async function start() {
 
   // --------------------------------------------------------- la red (carga)
 
-  const herramientas = user ? setupHerramientas({ map, maplibregl, usuario: user, administra: sesion.administra, notify: showNotice, toast }) : null;
+  // El menú de filtros (lo arma herramientas.js, que conoce la red): qué se ve y contar en una zona.
+  const menuFiltros = armarMenu($('filtros'), $('filtros-toggle'), $('filtros-panel'));
+  const herramientas = user ? setupHerramientas({
+    map, maplibregl, usuario: user, administra: sesion.administra, notify: showNotice, toast,
+    filtros: { panel: $('filtros-panel'), boton: $('filtros-toggle'), cerrar: () => menuFiltros.poner(false) },
+  }) : null;
+  if (herramientas) $('filtros').hidden = false;
   if (!user) {
     $('herramientas').hidden = true;
     $('red-chip').hidden = true;

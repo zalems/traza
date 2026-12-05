@@ -31,9 +31,12 @@ pruebas/navegador/todas.sh                            # o una sola: node pruebas
 
 | `placas.mjs` | La carta de un nodo con sus placas de OLT: el zoom en columnas (botones, «Ajustar», Control y la rueda, dos dedos sin que se agrande la página) y en libre; vincular una placa cargada a mano con una placa real del panel y ver en cada puerto el PON de verdad con sus ONT (también en los que no están unidos); del pie de un puerto a sus ONT en el tablero y de vuelta; «En el mapa»: lo que alimenta el puerto, marcado, y hasta dónde va sin dividirse; agregar otra placa sin poder repetir la que ya está (ni por la API); la ficha del nodo y la señal del mapa con esa lectura; desde el tablero, en qué nodo está cada placa y saltar a un puerto en su carta; desvincular. Después, en la red sin OLT, carga la OLT de mentira leída directo, un nodo y un cable: agrega la placa eligiendo la real, une un puerto y comprueba que la potencia sale de lo que emite ese puerto (3,2 dBm), que el recorrido del cliente lo dice, y que al quedarse el puerto sin ONT en línea la carta, el mapa y «En el mapa» lo muestran caído y dicen dónde buscar el corte. Deja todo como estaba. |
 
+| `filtros.mjs` | Lo de 0.15.0: el menú de filtros (cuántos hay de cada tipo, ocultar las NAP, que no se toquen, que se recuerde, «Mostrar todo»), contar en una zona (arrastrando el mouse o con dos toques en el teléfono, «Lo que se ve», cancelar, copiar el resumen, ir a una caja de la lista), la traza al nodo (por la fibra, con su puerto y su potencia; sin cables, que no llega; con un cable sin fibras unidas, por los cables), el cartel al pasar el mouse sobre una NAP (bocas, el puerto que da Wispro y el de la carta, la potencia de cada cliente) y la ubicación de la caja en Wispro (copiar sus coordenadas, traerla a la de Wispro sola y desde una zona, la tabla de coordenadas). Deja todo como estaba. |
+
 El panel falso tiene cinco puertos PON: uno caído entero, una caja caída hace
 tres horas, una caja con la señal al límite, dos ONT sin energía, tres ONT sin
-contrato y la OLT de otra empresa (que no tiene que verse nunca). `GET
+contrato y la OLT de otra empresa (que no tiene que verse nunca). En el
+Wispro falso, los contratos de HP1C2 tienen cargado el puerto de la NAP. `GET
 /_control?caer=0/1/0` en el puerto 18092 tira un puerto y `?volver=0/1/0` lo
 levanta, para probar a mano. La OLT falsa (`pruebas/olt_falsa.py`) es una
 EA5800-X2 con 12 ONT en cuatro puertos PON, que contesta SNMP con la comunidad

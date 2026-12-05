@@ -564,6 +564,12 @@ svg {
   flex: none;
 }
 
+/* con un menú abierto, la barra va encima de la ficha (que si no tapa el menú: la de la
+   computadora está a la derecha, la del teléfono sube desde abajo); debajo de la carta */
+.barra:has(.menu:not([hidden])) {
+  z-index: 6;
+}
+
 /* lo que se abre debajo de un botón: las capas, la sesión */
 .menu {
   position: absolute;
@@ -1458,6 +1464,11 @@ svg {
   .tool {
     min-width: 33px;
     padding: 2px 0 0;
+  }
+
+  /* con el botón de los filtros, los de la barra se angostan para que el nombre de la red se siga leyendo */
+  .barra .bt:not(.red-chip) {
+    min-width: 32px;
   }
 }
 
@@ -5901,4 +5912,279 @@ button.integ-enlace:active {
   .chasis-t19 .chasis-numero {
     display: none;
   }
+}
+
+/* ------------------------------------------------------------ filtros */
+
+/* Con algo oculto, el botón lleva el acento (no queda «apretado»: lo dice su nombre). */
+.bt.con-filtro {
+  border-color: var(--acento-borde);
+  color: var(--acento-tinta);
+}
+
+.filtros-menu {
+  width: min(300px, calc(100vw - 2 * var(--edge) - var(--safe-left) - var(--safe-right)));
+  max-height: calc(100dvh - var(--barra) - 40px);
+  overflow-y: auto;
+}
+
+/* en pantallas angostas el botón queda al medio de la barra: el menú se alinea con el borde derecho */
+@media (max-width: 900px) {
+  .filtros-menu {
+    position: fixed;
+    top: calc(var(--edge) + var(--safe-top) + var(--barra) + 9px);
+    right: calc(var(--edge) + var(--safe-right));
+  }
+}
+
+.filtro-lista {
+  display: grid;
+  gap: 1px;
+}
+
+.filtro-lista + .filtro-lista {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.filtro-fila {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  align-items: center;
+  min-height: var(--fila);
+  padding: 0 4px;
+  border-radius: var(--radius-inner);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .filtro-fila:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.filtro-fila:active {
+  background: var(--paper-dim);
+}
+
+.filtro-fila input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--primario);
+}
+
+.filtro-fila small {
+  color: var(--muted);
+  font-size: 0.867rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.filtro-fila:has(input:not(:checked)) span {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.filtro-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.barra .filtro-acciones .bt {
+  height: var(--tap);
+  padding: 0 10px;
+  font-weight: 600;
+}
+
+.bt.primario {
+  border-color: var(--primario);
+  background: var(--primario);
+  color: var(--primario-tinta);
+}
+
+@media (hover: hover) {
+  .bt.primario:hover {
+    border-color: var(--primario);
+    background: var(--primario);
+    filter: brightness(1.1);
+  }
+}
+
+.bt.primario:active {
+  border-color: var(--primario);
+  background: var(--primario);
+  filter: brightness(1.1);
+}
+
+.bt:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.menu > .filtro-lista:first-of-type {
+  margin-top: -2px;
+}
+
+/* --------------------------------------------- la zona, en la ficha */
+
+.zona-titulo {
+  margin: 12px 0 6px;
+  color: var(--muted);
+  font-size: 0.867rem;
+  font-weight: 650;
+}
+
+.zona-oculto {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.zona-wispro {
+  margin: 4px 0 10px;
+}
+
+.zona-wispro-acciones {
+  flex-wrap: wrap;
+}
+
+.zona-lista {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+  font-size: 0.867rem;
+}
+
+.zona-cajas li small {
+  color: var(--muted);
+}
+
+/* el texto para copiar a mano, cuando el navegador no deja usar el portapapeles */
+textarea.ficha-copia {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  padding: 6px;
+  border: 1px solid var(--campo);
+  border-radius: var(--radius-inner);
+  background: var(--pozo);
+  color: var(--ink);
+  font: 0.867rem/1.35 var(--font);
+  resize: vertical;
+}
+
+.ficha-datos dd button.ficha-copiar {
+  margin-left: 8px;
+  min-height: 20px;
+  padding: 0 7px;
+  vertical-align: 1px;
+}
+
+/* ------------------------------------- dónde tiene Wispro la caja */
+
+.integ-ubicacion {
+  margin: 2px 0 8px;
+}
+
+.integ-ubicacion .ficha-sub {
+  margin-bottom: 4px;
+}
+
+.integ-ubicacion-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* --------------------------------------- la traza de una caja al nodo */
+
+.recorrido.traza .rec-union strong,
+.recorrido.traza .rec-fin strong {
+  font-weight: 700;
+}
+
+/* ------------------------------------- el cartel al pasar el mouse */
+
+.pasar-popup {
+  pointer-events: none;
+}
+
+.pasar-popup .maplibregl-popup-content {
+  padding: 8px 10px;
+}
+
+.pasar {
+  display: grid;
+  gap: 4px;
+  min-width: 200px;
+  font-size: 0.933rem;
+}
+
+.pasar p {
+  margin: 0;
+}
+
+.pasar-cab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pasar-cab strong {
+  overflow-wrap: anywhere;
+}
+
+.pasar-bocas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pasar-sub,
+.pasar-nota {
+  color: var(--muted);
+  font-size: 0.867rem;
+}
+
+.pasar-nota {
+  font-size: 0.8rem;
+}
+
+.pasar-clientes {
+  display: grid;
+  gap: 1px;
+  margin: 2px 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.pasar-clientes li {
+  display: grid;
+  grid-template-columns: 2.2em 1fr auto;
+  gap: 6px;
+  align-items: center;
+  padding: 1px 0;
+  border-bottom: 1px solid var(--paper-dim);
+}
+
+.pasar-clientes li.baja {
+  opacity: 0.6;
+}
+
+.pasar-puerto {
+  color: var(--muted);
+  text-align: right;
+}
+
+.pasar-nombre {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pasar-sin {
+  color: var(--muted);
 }

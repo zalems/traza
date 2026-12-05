@@ -911,7 +911,7 @@ export function iluminacion(state) {
       const perdidaFin = reg.perdida + t.metros * km;
       const tramo = {
         tipo: 'tramo', cable: p.id, fibra: p.n, desde: elemento, hasta: t.hasta, ini: t.ini, fin: t.fin, metros: t.metros,
-        coords: t.coords, pasaPor: t.pasaPor, perdida: reg.perdida, perdidaFin, potencia: reg.potencia,
+        coords: t.coords, pasaPor: t.pasaPor, pasaPorM: t.pasaPorM, perdida: reg.perdida, perdidaFin, potencia: reg.potencia,
         potenciaFin: conPotencia(raiz, perdidaFin), padre: reg, raiz, clientes: new Set(), incompleta: reg.incompleta,
         termina: r.siguiente ? 'union' : r.fin?.motivo ?? null, partida: reg.partida,
       };
@@ -1058,6 +1058,179 @@ export function comunDeClientes(state, ids) {
     abajo: abajo.size,
     todos: [...abajo].every((cliente) => lista.has(cliente)),
     cable: cables.size === 1 ? [...cables][0] : null,
+  };
+}
+
+// ------------------------------------------------------- traza al nodo
+
+// Los cables como un grafo entre elementos: de cada elemento pegado a un cable, al
+// siguiente elemento pegado del mismo cable, con los puntos de ese pedazo y su largo.
+function grafoDeCables(state) {
+  const idx = indice(state);
+  if (idx.grafo) return idx.grafo;
+  const vecinos = new Map();
+  const unir = (a, b, arista) => {
+    if (!vecinos.has(a)) vecinos.set(a, []);
+    vecinos.get(a).push({ ...arista, hacia: b });
+  };
+  for (const c of state.cables.values()) {
+    const nodos = c.properties.nodos ?? [];
+    const coords = c.geometry.coordinates;
+    let anterior = null;
+    let metros = 0;
+    for (let i = 0; i < nodos.length; i += 1) {
+      if (i > 0) metros += distancia(coords[i - 1], coords[i]);
+      if (nodos[i] === null || !state.elementos.has(nodos[i])) continue;
+      if (anterior !== null && nodos[anterior] !== nodos[i]) {
+        const tramo = coords.slice(anterior, i + 1);
+        unir(nodos[anterior], nodos[i], { cable: c.id, coords: tramo, metros });
+        unir(nodos[i], nodos[anterior], { cable: c.id, coords: tramo.slice().reverse(), metros });
+      }
+      anterior = i;
+      metros = 0;
+    }
+  }
+  idx.grafo = vecinos;
+  return vecinos;
+}
+
+// El camino más corto por los cables dibujados desde un elemento hasta el nodo más
+// cercano: [{ cable, coords, metros, desde, hasta }] del nodo al elemento, o null.
+function caminoPorCables(state, elementoId) {
+  const vecinos = grafoDeCables(state);
+  const dist = new Map([[elementoId, 0]]);
+  const previo = new Map();
+  const cola = [[0, elementoId]];
+  const vistos = new Set();
+  while (cola.length) {
+    // (las redes de un cliente tienen cientos de elementos: alcanza con ordenar)
+    cola.sort((x, y) => x[0] - y[0]);
+    const [d, id] = cola.shift();
+    if (vistos.has(id)) continue;
+    vistos.add(id);
+    if (id !== elementoId && state.elementos.get(id)?.properties.tipo === 'nodo') {
+      const tramos = [];
+      for (let x = id; x !== elementoId;) {
+        const p = previo.get(x);
+        // p va del elemento hacia el nodo: se da vuelta para leerlo desde el nodo.
+        tramos.push({ cable: p.cable, coords: p.coords.slice().reverse(), metros: p.metros, desde: x, hasta: p.desde });
+        x = p.desde;
+      }
+      return tramos;
+    }
+    for (const a of vecinos.get(id) ?? []) {
+      const nd = d + a.metros;
+      if (nd < (dist.get(a.hacia) ?? Infinity)) {
+        dist.set(a.hacia, nd);
+        previo.set(a.hacia, { ...a, desde: id });
+        cola.push([nd, a.hacia]);
+      }
+    }
+  }
+  return null;
+}
+
+// Los puntos de una línea hasta el punto más cercano a `punto` (para cortar un tramo
+// de fibra que sigue de largo justo donde pasa por el elemento).
+function cortarEn(coords, punto) {
+  let mejor = coords.length - 1;
+  let menor = Infinity;
+  coords.forEach((c, i) => {
+    const d = distancia(c, punto);
+    if (d < menor) {
+      menor = d;
+      mejor = i;
+    }
+  });
+  return coords.slice(0, mejor + 1);
+}
+
+// La traza de un elemento (una caja, una NAP, una botella o un cliente) hasta la
+// central, como el mapa de SmartOLT. Si las cartas de empalme llevan luz de una OLT
+// hasta el elemento, es el camino exacto de esa fibra ('fibra'), con el puerto PON del
+// que sale y la potencia estimada al llegar. Si no, el camino más corto por los cables
+// dibujados hasta el nodo más cercano ('cables'). null si el elemento no existe.
+//   { via: 'fibra' | 'cables' | null, elementos (del nodo al elemento), tramos
+//     [{ cable, fibra?, coords, metros }], metros, nodo, raiz?, potencia?, perdida?,
+//     puertos (de cuántos puertos PON le llega luz), segmentos (para el mapa) }
+export function trazaAlNodo(state, elementoId) {
+  const el = state.elementos.get(elementoId);
+  if (!el) return null;
+  const luz = iluminacion(state);
+  const aca = el.geometry.coordinates;
+  let regs;
+  if (el.properties.tipo === 'cliente') {
+    const llegada = luz.clientes.get(elementoId);
+    regs = llegada ? [llegada] : [];
+  } else {
+    regs = luz.porElemento.get(elementoId) ?? [];
+  }
+  // Por dónde entra la luz de cada puerto: lo que llega (o pasa de largo) con la menor pérdida.
+  const porRaiz = new Map();
+  for (const r of regs) {
+    if (r.tipo === 'extremo' && !['llega', 'paso'].includes(r.sentido)) continue;
+    const previo = porRaiz.get(r.raiz);
+    const mejor = !previo || (previo.sentido === 'paso' && r.sentido !== 'paso') || (previo.sentido === r.sentido && r.perdida < previo.perdida);
+    if (mejor) porRaiz.set(r.raiz, r);
+  }
+  if (porRaiz.size) {
+    // Con varios puertos, el que trae luz con menos pérdida.
+    const reg = [...porRaiz.values()].sort((a, b) => a.perdida - b.perdida)[0];
+    const tramosLuz = [];
+    for (let x = reg; x; x = x.padre) if (x.tipo === 'tramo') tramosLuz.push(x);
+    tramosLuz.reverse();
+    const tramos = tramosLuz.map((t, i) => {
+      // Una fibra que pasa de largo por el elemento se corta donde pasa por él.
+      const ultimo = i === tramosLuz.length - 1 && reg.tipo === 'extremo' && reg.sentido === 'paso';
+      const k = ultimo ? t.pasaPor.indexOf(elementoId) : -1;
+      return {
+        cable: t.cable,
+        fibra: t.fibra,
+        coords: ultimo ? cortarEn(t.coords, aca) : t.coords,
+        metros: k >= 0 ? t.pasaPorM[k] : t.metros,
+        desde: t.desde,
+        hasta: ultimo ? elementoId : t.hasta,
+        pasaPor: k >= 0 ? t.pasaPor.slice(0, k) : t.pasaPor,
+        tramo: t,
+      };
+    });
+    const elementos = [];
+    const sumar = (id) => {
+      if (id !== null && id !== undefined && elementos.at(-1) !== id) elementos.push(id);
+    };
+    sumar(reg.raiz.elemento);
+    for (const t of tramos) {
+      sumar(t.desde);
+      for (const p of t.pasaPor) sumar(p);
+      sumar(t.hasta);
+    }
+    sumar(elementoId);
+    return {
+      via: 'fibra',
+      elementos,
+      tramos,
+      metros: tramos.reduce((a, t) => a + t.metros, 0),
+      nodo: reg.raiz.elemento,
+      raiz: reg.raiz,
+      potencia: reg.potencia,
+      perdida: reg.perdida,
+      incompleta: Boolean(reg.incompleta),
+      puertos: porRaiz.size,
+      segmentos: tramos.map((t) => ({ coords: t.coords, ...coloresDeTramo(state, t.tramo) })),
+    };
+  }
+  if (el.properties.tipo === 'nodo') return { via: null, elementos: [elementoId], tramos: [], metros: 0, nodo: elementoId, puertos: 0, segmentos: [] };
+  const camino = caminoPorCables(state, elementoId);
+  if (!camino) return { via: null, elementos: [elementoId], tramos: [], metros: 0, nodo: null, puertos: 0, segmentos: [] };
+  const elementos = [camino[0].desde, ...camino.map((t) => t.hasta)];
+  return {
+    via: 'cables',
+    elementos,
+    tramos: camino,
+    metros: camino.reduce((a, t) => a + t.metros, 0),
+    nodo: camino[0].desde,
+    puertos: 0,
+    segmentos: camino.map((t) => ({ coords: t.coords, color: null, tubo: null })),
   };
 }
 

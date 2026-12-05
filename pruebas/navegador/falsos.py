@@ -80,7 +80,9 @@ def armar():
                               "ont_serial_number": f"HWTC{0x9A000000 + n:08X}" if con_sn else None,
                               "interface_gpon": None, "ont_number": None, "latitude": f"{clat:.6f}",
                               "longitude": f"{clon:.6f}", "address_street": "Av. 25 de Mayo",
-                              "address_number": str(100 + n), "olt_id": U(900), "pppoe_password": "secreto"})
+                              "address_number": str(100 + n), "olt_id": U(900), "pppoe_password": "secreto",
+                              # HP1C2 tiene cargado el puerto de la NAP de cada contrato (no todas las cuentas lo cargan)
+                              **({"nap_port": k + 1} if i == 1 else {})})
             ont_id = ont_en_pon.get((slot, port), 0)
             ont_en_pon[(slot, port)] = ont_id + 1
             rx = -19.0 - ((n * 37) % 40) / 10  # entre -19 y -23

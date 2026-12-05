@@ -382,4 +382,61 @@ state.rev += 1;
   assert.equal(F.placasEnMapa(s2).size, 0);
 }
 
+// Traza al nodo (el botón de la ficha de una caja): por la fibra si la luz llega, si no por los cables.
+{
+  const s3 = {
+    rev: 1,
+    elementos: new Map([nodo, bot, nap, cli, poste, nap2].map((e) => [e.id, e])),
+    cables: new Map([T, R, D].map((c) => [c.id, c])),
+    equipos: new Map([
+      [20, { id: 20, elemento: 1, tipo: 'olt', nombre: 'OLT-1', entradas: 0, salidas: 16, datos: { potencia: 3 }, version: 1 }],
+      [21, { id: 21, elemento: 3, tipo: 'splitter', nombre: 'SPL-1', entradas: 1, salidas: 8, datos: { modo: 'plc', conectores: true }, version: 1 }],
+    ]),
+    fusiones: new Map(),
+  };
+  // Sin uniones: por los cables, del nodo a la caja (pasando por el poste) y del nodo a NAP-2 por la botella.
+  let t = F.trazaAlNodo(s3, 3);
+  assert.equal(t.via, 'cables');
+  assert.deepEqual(t.elementos, [1, 2, 5, 3]);
+  assert.equal(t.nodo, 1);
+  assert.ok(Math.abs(t.metros - 400) < 2, `metros ${t.metros}`);
+  assert.deepEqual(t.segmentos[0].coords[0], nodo.geometry.coordinates);
+  assert.deepEqual(t.segmentos.at(-1).coords.at(-1), nap.geometry.coordinates);
+  assert.deepEqual(F.trazaAlNodo(s3, 6).elementos, [1, 2, 6]);
+  assert.deepEqual(F.trazaAlNodo(s3, 4).elementos, [1, 2, 5, 3, 4]);
+  // Un elemento suelto no llega a ningún nodo; un nodo no tiene traza; uno que no existe, null.
+  const suelto = el(7, 'nap', 'SUELTA', -58.1, -26.1);
+  s3.elementos.set(7, suelto);
+  s3.rev += 1;
+  assert.equal(F.trazaAlNodo(s3, 7).via, null);
+  assert.equal(F.trazaAlNodo(s3, 1).via, null);
+  assert.equal(F.trazaAlNodo(s3, 99), null);
+  // Con las uniones: la fibra exacta, con el puerto y la potencia estimada al llegar.
+  s3.fusiones.set(30, { id: 30, elemento: 1, a: 'q20:s:1', b: 'c10:b:3', tipo: 'fusion', version: 1 });
+  s3.fusiones.set(31, { id: 31, elemento: 3, a: 'c10:a:3', b: 'q21:e:1', tipo: 'conector', version: 1 });
+  s3.fusiones.set(32, { id: 32, elemento: 3, a: 'q21:s:2', b: 'c12:b:1', tipo: 'conector', version: 1 });
+  s3.rev += 1;
+  t = F.trazaAlNodo(s3, 3);
+  assert.equal(t.via, 'fibra');
+  assert.deepEqual(t.elementos, [1, 2, 3]); // el poste no se nombra
+  assert.deepEqual([t.raiz.olt, t.raiz.puerto, t.puertos], [20, 1, 1]);
+  assert.equal(t.tramos.length, 1);
+  assert.equal(t.tramos[0].fibra, 3);
+  assert.ok(Math.abs(t.potencia - (3 - 0.1 - 0.4 * 0.3)) < 0.01, `potencia ${t.potencia}`);
+  assert.equal(t.segmentos[0].color.nombre, 'verde');
+  // En la botella la fibra pasa de largo: la traza se corta ahí.
+  t = F.trazaAlNodo(s3, 2);
+  assert.equal(t.via, 'fibra');
+  assert.deepEqual(t.elementos, [1, 2]);
+  assert.ok(Math.abs(t.metros - 200) < 2, `metros ${t.metros}`);
+  assert.deepEqual(t.segmentos[0].coords.at(-1), bot.geometry.coordinates);
+  // El cliente: la fibra de su bajada, después del splitter.
+  t = F.trazaAlNodo(s3, 4);
+  assert.equal(t.via, 'fibra');
+  assert.deepEqual(t.elementos, [1, 2, 3, 4]);
+  assert.equal(t.tramos.length, 2);
+  // NAP-2 no tiene luz: por los cables.
+  assert.equal(F.trazaAlNodo(s3, 6).via, 'cables');
+}
+
 console.log('fibras: TODO OK');

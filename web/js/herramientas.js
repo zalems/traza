@@ -11,7 +11,10 @@ import { setupFicha } from './ficha.js';
 import { setupCarta } from './carta.js';
 import { setupSenal } from './senal.js';
 import { setupOlt } from './olt.js';
-import { arbolDePuerto, coloresDeTramo, extremoEquipo, recorrido } from './fibras.js';
+import { arbolDePuerto, coloresDeTramo, extremoEquipo, recorrido, trazaAlNodo } from './fibras.js';
+import { setupFiltros } from './filtros.js';
+import { cajaDe, resumenZona, tablaCoordenadas } from './zona.js';
+import { setupPasar } from './pasar.js';
 
 const RED_KEY = 'ftth.red';
 // «Editar red» prendido o apagado, en este navegador ('0': las herramientas quedan guardadas).
@@ -34,7 +37,7 @@ function largoDe(puntos) {
 
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
-export function setupHerramientas({ map, maplibregl, usuario, administra = true, notify, toast }) {
+export function setupHerramientas({ map, maplibregl, usuario, administra = true, notify, toast, filtros: menuFiltros = null }) {
   const red = setupRed({ map, maplibregl, usuario });
   const barra = $('herramientas');
   const chip = $('red-chip');
@@ -45,7 +48,7 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
   const mira = $('mira');
   const canvas = map.getCanvas();
 
-  let modo = 'ver'; // ver | punto | cable | mover | trazado
+  let modo = 'ver'; // ver | punto | cable | mover | trazado | zona
   let tipoPunto = null;
   let moviendo = null; // elemento que se está moviendo
   let vertices = []; // cable en curso: [{ lngLat, nodo }]
@@ -53,6 +56,9 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
   let arrastre = null; // { i, desde, movido, medio }
   let redes = [];
   let redActual = null;
+  // Marcar una zona para contar lo que hay: la primera esquina (o donde se apretó el mouse).
+  let zona = null; // { inicio: LngLat | null, presion: { lngLat, point } | null, arrastrando }
+  let zonaVista = null; // la zona que muestra la ficha: [oeste, sur, este, norte]
 
   // ------------------------------------------------------------- errores
 
@@ -335,8 +341,83 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
       encuadrar(arbol.tramos.flatMap((t) => t.coords), nodo?.geometry.coordinates);
       return true;
     },
+    // La traza de una caja (o un cliente, o una botella) hasta el nodo, marcada en el mapa
+    // como en SmartOLT: por la fibra si las cartas llevan la luz hasta ahí; si no, por los cables.
+    verTraza(elementoId) {
+      const traza = trazaAlNodo(red.state, elementoId);
+      const elemento = red.state.elementos.get(elementoId);
+      if (!traza || !elemento) return;
+      if (carta.abierta()) carta.cerrar({ silencioso: true });
+      setModo('ver');
+      red.seleccionar(null);
+      ficha.verTraza({
+        elementoId,
+        traza,
+        volver: () => {
+          const f = red.state.elementos.get(elementoId);
+          if (f) acciones.seleccionar('elemento', elementoId);
+          else ficha.cerrar();
+        },
+      });
+      red.resaltarRecorrido(traza.segmentos);
+      encuadrar(traza.segmentos.flatMap((x) => x.coords), elemento.geometry.coordinates);
+    },
     limpiarRecorrido() {
       red.limpiarRecorrido();
+    },
+    toast: (texto) => toast(texto),
+    // Lleva un elemento a otro lugar (la ubicación de Wispro de una caja): los cables pegados
+    // a él lo siguen, como al moverlo a mano.
+    async llevarA(feature, [lon, lat]) {
+      const redId = red.state.red;
+      const actual = red.state.elementos.get(feature.id) ?? feature;
+      try {
+        const res = await api(`api/elementos/${feature.id}`, { method: 'PUT', body: { lon, lat, version: actual.properties.version } });
+        if (otraRed(redId)) return null;
+        red.aplicar(res);
+        const n = res.cables?.length ?? 0;
+        toast(`${actual.properties.nombre} movido a la ubicación de Wispro${n ? ` (y ${plural(n, 'cable', 'cables')})` : ''}`);
+        if (red.seleccionado()?.feature?.id === feature.id) asegurarVisible([lon, lat]);
+        return res;
+      } catch (err) {
+        if (otraRed(redId)) return null;
+        if (!resolverConflicto(err, 'elemento', actual)) notify(err.message);
+        return null;
+      }
+    },
+
+    // Varias cajas a su ubicación de Wispro (desde la zona), de a una; al final se rehace la zona.
+    async llevarVariasAWispro(lista) {
+      let movidas = 0;
+      for (const x of lista) {
+        const f = red.state.elementos.get(x.id);
+        const destino = x.wispro?.ubicacion;
+        if (!f || !destino) continue;
+        try {
+          const res = await api(`api/elementos/${f.id}`, { method: 'PUT', body: { lon: destino[0], lat: destino[1], version: f.properties.version } });
+          red.aplicar(res);
+          movidas += 1;
+        } catch (err) {
+          notify(`${f.properties.nombre}: ${err.message}`);
+          if (err.status === 409 && err.data?.actual) red.aplicar({ elemento: err.data.actual });
+        }
+      }
+      toast(movidas ? `${plural(movidas, 'caja movida', 'cajas movidas')} a la ubicación de Wispro` : 'No se movió ninguna caja');
+      if (zonaVista) mostrarZona(zonaVista, { mover: false, vista: ficha.actual()?.vista });
+    },
+    // --- zona: lo que hay en un rectángulo del mapa
+    limpiarZona() {
+      zonaVista = null;
+      red.dibujarZona(null);
+    },
+    otraZona: () => setModo('zona'),
+    tablaCoordenadas,
+    irAElemento(id) {
+      const f = red.state.elementos.get(id);
+      if (!f) return;
+      setModo('ver');
+      map.jumpTo({ center: f.geometry.coordinates, zoom: Math.max(map.getZoom(), 17) });
+      acciones.seleccionar('elemento', id);
     },
 
     // --- Wispro y el panel de la OLT (se configuran en el servidor)
@@ -471,6 +552,15 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
   };
 
   const ficha = setupFicha({ root: $('ficha'), red, acciones });
+  // El menú de filtros: qué se ve en el mapa y contar lo que hay en una zona.
+  const filtros = menuFiltros ? setupFiltros({
+    red,
+    panel: menuFiltros.panel,
+    boton: menuFiltros.boton,
+    cerrarMenu: menuFiltros.cerrar,
+    alZona: () => setModo('zona'),
+    alVista: () => contarLoQueSeVe(),
+  }) : null;
   const carta = setupCarta({ root: $('carta'), red, acciones, toast });
   // El tablero de la OLT: desde ahí se salta a una caja, a un cliente o a varios.
   const olt = setupOlt({
@@ -515,10 +605,20 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
   });
   // Cuando llega el estado de las ONT, la ficha abierta se rehace (cuentas de tráfico).
   senal.on(() => {
+    if (zonaVista && ficha.modo() === 'zona') {
+      mostrarZona(zonaVista, { mover: false, vista: ficha.actual()?.vista });
+      return;
+    }
     const sel = red.seleccionado();
     if (!sel) return;
     if (ficha.modo() === 'cable' && sel.clase === 'cable') ficha.verCable(sel.feature);
     else if (ficha.modo() === 'elemento' && sel.clase === 'elemento') ficha.verElemento(sel.feature);
+  });
+
+  // Al pasar el mouse sobre una NAP: bocas, clientes y potencias (como el mapa de SmartOLT).
+  const pasar = setupPasar({
+    map, maplibregl, red, senal,
+    activo: () => modo === 'ver' && !carta.abierta() && !olt.abierta(),
   });
 
   // Muestra en el mapa un conjunto de puntos, sin que lo tape la ficha.
@@ -539,6 +639,56 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
       return;
     }
     map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding, maxZoom: 18, duration: 500 });
+  }
+
+  // ------------------------------------------------------------- zona
+
+  // Muestra lo que hay en una zona: la marca en el mapa y abre su resumen en la ficha. Las
+  // bocas de las NAP y su ubicación en Wispro llegan con la señal (se piden si hacen falta).
+  function mostrarZona(caja, { vista = false, mover = true } = {}) {
+    if (modo !== 'ver') setModo('ver');
+    red.seleccionar(null);
+    zonaVista = caja;
+    const pintar = () => {
+      if (zonaVista !== caja) return;
+      const resumen = resumenZona(red.state, caja, { cajas: (id) => senal.caja(id), wispro: (id) => senal.entrada(id) });
+      ficha.verZona({ resumen, vista, ocultos: red.ocultos() });
+      ficha.actual().vista = vista;
+      red.dibujarZona(caja);
+    };
+    pintar();
+    // La zona entera a la vista, sin que la tape la ficha (en el teléfono, la hoja de abajo).
+    if (mover && !vista) encuadrar([[caja[0], caja[1]], [caja[2], caja[3]]]);
+    senal.pedirTodo();
+  }
+
+  function contarLoQueSeVe() {
+    if (!red.state.cargada) return;
+    // Sin lo que tapan las barras de arriba y la ficha.
+    const b = map.getBounds();
+    mostrarZona([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], { vista: true });
+  }
+
+  function dibujarZonaEnCurso(hasta) {
+    if (!zona?.inicio) return;
+    const a = [zona.inicio.lng, zona.inicio.lat];
+    if (!hasta) {
+      red.dibujar([red.punto(a, { clase: 'marca' })]);
+      return;
+    }
+    red.dibujar([red.punto(a, { clase: 'marca' })]);
+    red.dibujarZona(cajaDe(a, [hasta.lng, hasta.lat]));
+  }
+
+  function terminarZona(a, b) {
+    const caja = cajaDe([a.lng, a.lat], [b.lng, b.lat]);
+    zona = null;
+    red.dibujar([]);
+    if (caja[0] === caja[2] || caja[1] === caja[3]) {
+      toast('Esa zona no tiene superficie: marcá dos esquinas opuestas');
+      return;
+    }
+    mostrarZona(caja);
   }
 
   // Toda la red de un vistazo (el botón de la barra de arriba).
@@ -707,6 +857,16 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
     vertices = [];
     trazado = null;
     moviendo = null;
+    if (modo === 'zona' || zona) {
+      zona = null;
+      if (!map.dragPan.isEnabled()) map.dragPan.enable();
+      if (!zonaVista) red.dibujarZona(null);
+    }
+    if (nuevo === 'zona') {
+      zona = { inicio: null, presion: null, arrastrando: false };
+      zonaVista = null;
+      red.dibujarZona(null);
+    }
     if (ficha.modo()?.startsWith('form-') || (nuevo !== 'ver' && ficha.abierta())) ficha.cerrar();
     if (nuevo !== 'ver') red.seleccionar(null);
     modo = nuevo;
@@ -759,6 +919,14 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
       if (vertices.length >= 2) items.push(boton('Terminar', terminarCable, { clase: 'primario' }));
       if (vertices.length) items.push(boton('Deshacer', deshacerVertice));
       items.push(boton(vertices.length ? 'Cancelar' : 'Listo', () => setModo('ver')));
+    } else if (modo === 'zona' && zona) {
+      if (!zona.inicio) {
+        texto = t ? 'Tocá una esquina de la zona que querés contar.' : 'Arrastrá con el mouse sobre la zona que querés contar (o hacé clic en dos esquinas).';
+      } else {
+        texto = t ? 'Ahora tocá la esquina opuesta.' : 'Ahora hacé clic en la esquina opuesta.';
+      }
+      items.push(boton('Lo que se ve', () => contarLoQueSeVe(), { clase: zona.inicio ? '' : 'primario' }));
+      items.push(boton('Cancelar', () => setModo('ver')));
     } else if (modo === 'trazado' && trazado) {
       const i = trazado.elegido;
       if (i === null) {
@@ -1039,6 +1207,14 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
   }
 
   map.on('mousedown', (event) => {
+    if (modo === 'zona' && zona && !tactil() && event.originalEvent.button === 0) {
+      // Arrastrar marca la zona (el mapa no se corre mientras tanto).
+      event.preventDefault();
+      map.dragPan.disable();
+      zona.presion = { lngLat: event.lngLat, point: event.point };
+      zona.arrastrando = false;
+      return;
+    }
     if (modo !== 'trazado' || !trazado || tactil() || event.originalEvent.button !== 0) return;
     const m = red.manijaEn(event.point, 10);
     if (!m) return;
@@ -1050,11 +1226,29 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
 
   map.on('mouseup', (event) => {
     if (arrastre) terminarArrastre(event);
+    if (modo === 'zona' && zona?.presion) {
+      const { presion } = zona;
+      zona.presion = null;
+      map.dragPan.enable();
+      if (zona.arrastrando) {
+        zona.arrastrando = false;
+        zona.recienArrastrada = true;
+        terminarZona(presion.lngLat, event.lngLat);
+      }
+    }
   });
   // Soltado fuera del mapa (sobre un panel) o al cambiar de ventana: el punto
   // queda donde estaba al salir del mapa.
   window.addEventListener('mouseup', () => {
     if (arrastre) terminarArrastre(null);
+    if (zona?.presion) {
+      // Soltado fuera del mapa: se descarta lo arrastrado.
+      zona.presion = null;
+      zona.arrastrando = false;
+      map.dragPan.enable();
+      red.dibujarZona(null);
+      dibujarZonaEnCurso(null);
+    }
   });
   window.addEventListener('blur', () => {
     if (arrastre) terminarArrastre(null);
@@ -1064,6 +1258,20 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
 
   map.on('click', (event) => {
     if (arrastre) return;
+    if (modo === 'zona' && zona) {
+      if (zona.recienArrastrada) {
+        zona.recienArrastrada = false;
+        return;
+      }
+      if (!zona.inicio) {
+        zona.inicio = event.lngLat;
+        dibujarZonaEnCurso(null);
+        pista();
+      } else {
+        terminarZona(zona.inicio, event.lngLat);
+      }
+      return;
+    }
     if (modo === 'ver') {
       const hit = red.featureEn(event.point, tactil() ? 16 : 8);
       if (hit) {
@@ -1103,6 +1311,16 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
 
   // Con mouse: la línea sigue al cursor y se ve a qué elemento se va a pegar.
   map.on('mousemove', (event) => {
+    if (modo === 'zona' && zona) {
+      if (zona.presion) {
+        if (!zona.arrastrando && zona.presion.point.dist(event.point) < 6) return;
+        zona.arrastrando = true;
+        red.dibujarZona(cajaDe([zona.presion.lngLat.lng, zona.presion.lngLat.lat], [event.lngLat.lng, event.lngLat.lat]));
+      } else if (zona.inicio && !tactil()) {
+        dibujarZonaEnCurso(event.lngLat);
+      }
+      return;
+    }
     if (arrastre) {
       if (!arrastre.movido && arrastre.desde.dist(event.point) < 4) return;
       if (!arrastre.movido) {
@@ -1301,7 +1519,7 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
   iniciar();
 
   return {
-    red, ficha, carta, senal, olt, setModo, modo: () => modo, redActual: () => redActual, buscarEnRed, abrirUsuarios, verTodaLaRed,
-    editando: () => editando, ponerEdicion,
+    red, ficha, carta, senal, olt, filtros, pasar, setModo, modo: () => modo, redActual: () => redActual, buscarEnRed, abrirUsuarios, verTodaLaRed,
+    editando: () => editando, ponerEdicion, mostrarZona, contarLoQueSeVe,
   };
 }

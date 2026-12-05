@@ -44,6 +44,15 @@
     <!-- la señal y el tablero de la OLT (los pone senal.js) -->
     <div id="barra-vistas" class="barra-grupo"></div>
 
+    <div id="filtros" class="barra-menu" hidden>
+      <button id="filtros-toggle" class="bt" type="button" aria-expanded="false" aria-controls="filtros-panel"
+              title="Filtros: qué se ve en el mapa y contar lo que hay en una zona">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6.2 7.4V19l-3.6-1.8v-4.8L4 5Z"/></svg>
+        <span>Filtros</span>
+      </button>
+      <div id="filtros-panel" class="panel menu filtros-menu" hidden></div>
+    </div>
+
     <div id="bases" class="barra-menu">
       <button id="more-toggle" class="bt" type="button" aria-expanded="false" aria-controls="more-panel"
               title="Capas: el mapa de base y las ortofotos">
