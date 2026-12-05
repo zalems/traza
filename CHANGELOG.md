@@ -1,6 +1,6 @@
 # Cambios
 
-## 0.15.0 · 05/12/2026
+## 0.15.0 · 05/12/2026 · commit 86a3790
 
 Lo que el mapa de SmartOLT tiene y traza no tenía: la traza de una caja al
 nodo, filtrar lo que se ve, contar lo que hay en una zona, el cartel de una
