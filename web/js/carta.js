@@ -27,6 +27,8 @@ const UMBRAL = 6; // px que hay que mover para que un toque pase a ser arrastre
 // Columnas o libre es de cada dispositivo (en el teléfono suele convenir
 // columnas; en la oficina, libre). Lo que se acomoda, en cambio, es para todos.
 const CLAVE_MODO = 'ftth.carta.modo';
+// «Luz»: los pelos que llevan la potencia de una placa de OLT se animan (cada dispositivo).
+const CLAVE_LUZ = 'ftth.carta.luz';
 const PASO_TECLA = 16;
 // Cordón entre dos equipos (patchcord monomodo, amarillo) y adaptadores SC.
 const CORDON = '#e3c21b';
@@ -144,23 +146,37 @@ function pintarFondo(specs) {
       if (spec.tipo !== tipo) continue;
       const d = dCurva(controles(spec.a, spec.b));
       bordes.push(d);
-      if (!porColor.has(spec.colorA)) porColor.set(spec.colorA, []);
-      porColor.get(spec.colorA).push(d);
+      const clave = `${spec.colorA}|${spec.luz ? 1 : 0}`;
+      if (!porColor.has(clave)) porColor.set(clave, []);
+      porColor.get(clave).push(d);
     }
     if (!bordes.length) continue;
     g.append(svgEl('path', { d: bordes.join(''), class: `${tipo}-borde` }));
-    for (const [color, ds] of porColor) {
-      g.append(svgEl('path', { d: ds.join(''), class: `${tipo} linea-${tipo}`, style: `--c:${color}`, 'data-lineas': ds.length }));
+    for (const [clave, ds] of porColor) {
+      const [color, conLuz] = clave.split('|');
+      g.append(svgEl('path', { d: ds.join(''), class: `${tipo} linea-${tipo}${conLuz === '1' ? ' con-luz' : ''}`, style: `--c:${color}`, 'data-lineas': ds.length }));
     }
   }
+  // Con «Luz», encima: lo que lleva la potencia de una placa corre en el sentido de la luz.
+  const flujos = new Map();
+  for (const spec of specs) {
+    if (spec.tipo !== 'paso' || !spec.flujo?.declarada) continue;
+    if (!flujos.has(spec.luz)) flujos.set(spec.luz, []);
+    flujos.get(spec.luz).push(dFlujo(spec));
+  }
+  for (const [estado, ds] of flujos) g.append(svgEl('path', { d: ds.join(''), class: `flujo luz-${estado}`, 'data-lineas': ds.length }));
   return g;
 }
+
+// La curva de una línea en el sentido en que va la luz.
+const dFlujo = (spec) => dCurva(spec.flujo.dir < 0 ? controles(spec.b, spec.a) : controles(spec.a, spec.b));
+const dbmTexto = (x) => `${x < -0.05 ? '−' : x > 0.05 ? '+' : ''}${Math.abs(x).toFixed(1).replace('.', ',')}`;
 
 // Una unión como grupo SVG: dos medias fibras (cada una del color de su
 // fibra) con su borde y su brillo, y en el medio el protector de empalme o el
 // adaptador del conector.
 function trazar(spec) {
-  const g = svgEl('g', { class: `linea-${spec.tipo}${spec.marcada ? ' marcada' : ''}` });
+  const g = svgEl('g', { class: `linea-${spec.tipo}${spec.marcada ? ' marcada' : ''}${spec.luz ? ' con-luz' : ''}` });
   const c = controles(spec.a, spec.b);
   const d = dCurva(c);
   const { m, angulo, h1, h2 } = partir(c);
@@ -172,6 +188,7 @@ function trazar(spec) {
     svgEl('path', { d: dCurva(h2), class: 'hebra', style: `--c:${spec.colorB}` }),
     svgEl('path', { d, class: 'hebra-luz', transform: 'translate(0 -0.9)' }),
   );
+  if (spec.flujo?.declarada) g.append(svgEl('path', { d: dFlujo(spec), class: `flujo luz-${spec.luz}` }));
   const pieza = svgEl('g', { transform: `translate(${m[0].toFixed(1)} ${m[1].toFixed(1)}) rotate(${angulo.toFixed(1)})` });
   if (spec.adaptador) {
     pieza.setAttribute('class', 'adaptador');
@@ -187,6 +204,12 @@ function trazar(spec) {
     );
   }
   g.append(pieza);
+  // La potencia que pasa por la unión (estimada desde la placa), arriba del protector.
+  if (spec.flujo?.declarada) {
+    const texto = svgEl('text', { x: m[0].toFixed(1), y: (m[1] - 10).toFixed(1), class: `flujo-dbm luz-${spec.luz}`, 'text-anchor': 'middle' });
+    texto.textContent = `${dbmTexto(spec.flujo.potencia)} dBm`;
+    g.append(texto);
+  }
   return g;
 }
 
@@ -196,6 +219,13 @@ export function setupCarta({ root, red, acciones, toast }) {
   let elegido = null; // extremo elegido para unir
   let foco = null; // qué muestra el pie: union, mover-elegir, hecho, quitada, punta, equipo, form, error, texto
   let mover = null; // { fusion, punta: 'a' | 'b' }: esa punta de la unión pasa a la fibra que se toque
+  let verLuz = (() => {
+    try {
+      return localStorage.getItem(CLAVE_LUZ) === '1';
+    } catch {
+      return false;
+    }
+  })();
   const abiertos = new Map(); // `${cable}:${tubo}` -> desplegado (lo que tocó el usuario)
   let ocupado = false;
   let propio = false; // un cambio propio en curso: la carta se redibuja al terminar
@@ -300,6 +330,26 @@ export function setupCarta({ root, red, acciones, toast }) {
     if (!reg) return null;
     const abajo = F.estadoLuz(d.s, reg, d.estados);
     return { reg, abajo, estado: abajo.estado };
+  }
+
+  // Hacia dónde va la luz entre dos extremos (de donde entra, o de la punta con menos
+  // pérdida, a la otra) y con cuánta potencia; solo con «Luz» prendido. declarada: la
+  // placa de la OLT tiene potencia (la que emite de verdad el puerto o la cargada).
+  function flujoDe(d, a, b) {
+    if (!verLuz) return null;
+    const ra = d.luz.extremos.get(`${elementoId}|${a}`);
+    const rb = d.luz.extremos.get(`${elementoId}|${b}`);
+    if (!ra && !rb) return null;
+    let dir = 1;
+    if (ra && rb) {
+      if (rb.sentido === 'llega' && ra.sentido !== 'llega') dir = -1;
+      else if (ra.sentido !== 'llega' && rb.perdida < ra.perdida) dir = -1;
+    } else if (!ra) {
+      dir = -1;
+    }
+    const fuente = dir > 0 ? (ra ?? rb) : (rb ?? ra);
+    const potencia = fuente.potencia;
+    return { dir, potencia, declarada: Number.isFinite(potencia) };
   }
 
   const textoSenal = (d, x) => `Con luz de ${F.origenLuz(d.s, x.reg)} · ${F.textoPotencia(x.reg)} · ${F.textoAbajo(x.abajo)}`;
@@ -551,6 +601,13 @@ export function setupCarta({ root, red, acciones, toast }) {
       vista === 'diagrama' && d.libre && conBloques
         ? boton('Reacomodar', () => reacomodar(), { title: 'Volver a poner todo en columnas, desde arriba' })
         : null,
+      vista === 'diagrama' && conBloques
+        ? boton('Luz', () => cambiarLuz(), {
+          'aria-pressed': String(verLuz),
+          class: 'carta-luz',
+          title: 'Animar los pelos que llevan la potencia de una placa de OLT, en el sentido de la luz, con sus dBm',
+        })
+        : null,
       boton(vista === 'lista' ? 'Ver diagrama' : 'Ver lista', () => {
         vista = vista === 'lista' ? 'diagrama' : 'lista';
         if (foco?.tipo !== 'form') {
@@ -601,6 +658,7 @@ export function setupCarta({ root, red, acciones, toast }) {
             : activo?.dataset.id ? `[data-accion="equipo"][data-id="${activo.dataset.id}"]`
               : activo?.classList.contains('carta-visor') ? '.carta-visor' : null;
     renderCab(d);
+    root.classList.toggle('ver-luz', verLuz && vista === 'diagrama');
     lineas = null;
     punteros.clear();
     if (vista === 'lista') {
@@ -1215,6 +1273,16 @@ export function setupCarta({ root, red, acciones, toast }) {
     }
   }
 
+  function cambiarLuz() {
+    verLuz = !verLuz;
+    try {
+      localStorage.setItem(CLAVE_LUZ, verLuz ? '1' : '0');
+    } catch {
+      // dura lo que la página
+    }
+    render();
+  }
+
   function cambiarModo(modo) {
     const d = datos();
     if (!d || (modo === 'libre') === d.libre) return;
@@ -1343,7 +1411,10 @@ export function setupCarta({ root, red, acciones, toast }) {
           const a = lugar(F.extremoCable(p.cable.id, 'a', n));
           const b = lugar(F.extremoCable(p.cable.id, 'b', n));
           const senal = senalEn(d, F.extremoCable(p.cable.id, 'a', n));
-          if (a && b) specs.push({ tipo: 'paso', a, b, colorA: F.infoFibra(props, n).color.hex, luz: senal?.estado ?? null });
+          if (a && b) {
+            specs.push({ tipo: 'paso', a, b, colorA: F.infoFibra(props, n).color.hex, luz: senal?.estado ?? null,
+              flujo: flujoDe(d, F.extremoCable(p.cable.id, 'a', n), F.extremoCable(p.cable.id, 'b', n)) });
+          }
         }
       }
     }
@@ -1364,6 +1435,7 @@ export function setupCarta({ root, red, acciones, toast }) {
         colorB: cb ?? ca ?? CORDON,
         adaptador: f.tipo === 'conector' ? adaptador : null,
         luz: senal?.estado ?? null,
+        flujo: flujoDe(d, f.a, f.b),
       };
       (marcada ? marcadas : specs).push(spec);
     }

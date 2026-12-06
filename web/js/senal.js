@@ -21,7 +21,7 @@ const PASO_FLUJO_MS = 100; // diez cuadros por segundo: se ve el movimiento sin 
 // red: el sentido de los cables sin luz (más oscuro que las flechas de las calles del mapa).
 export const COLORES = { trafico: '#0b9d58', luz: '#ef9a00', caida: '#dc2b25', red: '#3d4852' };
 const DEBAJO_DE = 'red-recorrido-halo'; // las capas de la señal van debajo del recorrido y de los elementos
-const CAPAS = ['senal-halo', 'senal-linea', 'senal-flujo', 'senal-flechas', 'senal-cajas-anillo', 'senal-cajas-texto'];
+const CAPAS = ['senal-halo', 'senal-linea', 'senal-flujo', 'senal-flechas', 'senal-dbm', 'senal-cajas-anillo', 'senal-cajas-texto'];
 // Cómo reciben los clientes de una caja (los mismos colores que las fibras).
 export const NIVELES = { bien: '#0b9d58', atencion: '#ef9a00', mal: '#dc2b25', caida: '#8f1d18', ninguno: '#7c8890' };
 const DEBAJO_DE_CAJAS = 'red-elementos-sel'; // el anillo va debajo del dibujo de la caja
@@ -126,7 +126,8 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
   let sondeo = null;
   let animacion = null;
   let pasoFlujo = -1;
-  let hayTrafico = false;
+  let hayTrafico = false; // algo que se mueve en el mapa: tráfico o potencia declarada en la placa
+  let conPotencia = 0; // cables con la potencia de una placa (para la leyenda)
   let leyendaAbierta = leyendaAbiertaGuardada();
   let ultimo = { segs: [], est: null }; // lo último dibujado (para rehacer la leyenda al plegarla)
   const oyentes = new Set();
@@ -194,7 +195,8 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
       id: 'senal-flujo',
       type: 'line',
       source: 'senal',
-      filter: ['==', ['get', 'estado'], 'trafico'],
+      // Se mueve lo que tiene tráfico y lo que lleva la potencia declarada de una placa de la OLT.
+      filter: ['any', ['==', ['get', 'estado'], 'trafico'], ['all', ['!=', ['get', 'estado'], 'red'], ['has', 'potencia']]],
       layout: { 'line-cap': 'butt', 'line-join': 'round' },
       paint: { 'line-color': '#ffffff', 'line-opacity': 0.9, 'line-width': ancho(2.2), 'line-dasharray': FLUJO[0] },
     });
@@ -212,6 +214,28 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
         'icon-ignore-placement': true,
         'icon-rotation-alignment': 'map',
         'icon-keep-upright': false,
+      },
+    });
+    // De cerca, sobre cada tramo con la potencia de una placa: con cuánto llega y cuántos pelos.
+    add({
+      id: 'senal-dbm',
+      type: 'symbol',
+      source: 'senal',
+      minzoom: 15,
+      filter: ['all', ['!=', ['get', 'estado'], 'red'], ['has', 'potencia']],
+      layout: {
+        'symbol-placement': 'line-center',
+        'text-field': ['get', 'rotulo'],
+        'text-font': ['Noto Sans Medium'],
+        'text-size': 11,
+        'text-offset': [0, -1.1],
+        'text-allow-overlap': false,
+        'text-optional': true,
+      },
+      paint: {
+        'text-color': ['match', ['get', 'estado'], 'trafico', '#06693a', 'caida', '#b3211c', '#8a5200'],
+        'text-halo-color': '#ffffff',
+        'text-halo-width': 1.6,
       },
     });
     // Las cajas: un anillo del color de cómo reciben sus clientes y, de cerca, el número.
@@ -393,6 +417,8 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
     const ocultos = red.ocultos?.() ?? { elementos: [], cables: [] };
     const cableOculto = (cable) => ocultos.cables.includes(cable.properties.tipo);
     hayTrafico = false;
+    conPotencia = 0;
+    const cablesConPotencia = new Set();
     for (const seg of segs) {
       const cable = s.cables.get(seg.cable);
       if (!cable || cableOculto(cable)) continue;
@@ -402,11 +428,23 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
       // Por las ONT de los clientes de abajo y, si el puerto PON está vinculado con el real, por lo que se lee de él.
       const abajo = F.estadoSegmento(s, seg, est);
       if (abajo.estado === 'trafico') hayTrafico = true;
+      // La potencia que lleva el tramo, si la placa de la OLT la tiene (declarada o leída):
+      // la mejor con la que llega al final del tramo, entre sus pelos.
+      const pots = seg.tramos.map((t) => t.potenciaFin).filter(Number.isFinite);
+      const potencia = pots.length ? Math.max(...pots) : null;
+      const extra = {};
+      if (potencia !== null) {
+        hayTrafico = true;
+        cablesConPotencia.add(seg.cable);
+        extra.potencia = potencia;
+        extra.rotulo = `${potencia < -0.05 ? '−' : ''}${Math.abs(potencia).toFixed(1).replace('.', ',')} dBm · ${seg.fibras.size} ${seg.fibras.size === 1 ? 'pelo' : 'pelos'}`;
+      }
       features.push({
         type: 'Feature',
         properties: {
           cable: seg.cable, estado: abajo.estado, fibras: seg.fibras.size, total: cable.properties.fibras,
           clientes: abajo.clientes, enLinea: abajo.enLinea, caidos: abajo.caidos, onts: abajo.onts, ontsEnLinea: abajo.ontsEnLinea,
+          ...extra,
         },
         geometry: { type: 'LineString', coordinates: coords },
       });
@@ -422,6 +460,7 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
         }
       }
     }
+    conPotencia = cablesConPotencia.size;
     map.getSource('senal')?.setData({ type: 'FeatureCollection', features });
     const puntos = [];
     for (const [id, r] of resumenesDeCajas()) {
@@ -522,6 +561,7 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
       h('li', {}, muestra('caida', true), 'Con luz, clientes sin señal'),
       h('li', {}, muestra('red', true), 'Sin luz: sentido desde el nodo'),
     ];
+    if (conPotencia) items.splice(2, 0, h('li', {}, muestra('luz', true), `Rayas que corren: llevan la potencia de la placa (${plural(conPotencia, 'cable', 'cables')}); de cerca, con cuánto llegan`));
     const lineas = [];
     if (!s.cargada) {
       lineas.push(h('p', { text: 'Cargando la red…' }));

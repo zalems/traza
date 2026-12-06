@@ -1061,6 +1061,92 @@ export function comunDeClientes(state, ids) {
   };
 }
 
+// ------------------------------------------------------- cortar y unir cables
+
+// Los cables con los que se puede volver a unir uno: los que tienen una punta en el
+// mismo elemento que una punta de este, con las mismas fibras, fibras por tubo y colores.
+//   [{ cable, elemento }]
+export function cablesParaUnir(state, cableId) {
+  const c = state.cables.get(cableId);
+  if (!c) return [];
+  const nodos = c.properties.nodos ?? [];
+  const puntas = new Set([nodos[0], nodos.at(-1)].filter((x) => x !== null && x !== undefined && state.elementos.has(x)));
+  const out = [];
+  for (const otro of state.cables.values()) {
+    if (otro.id === cableId) continue;
+    const p = otro.properties;
+    if (p.fibras !== c.properties.fibras || (p.por_tubo ?? 0) !== (c.properties.por_tubo ?? 0) || p.colores !== c.properties.colores) continue;
+    const n = p.nodos ?? [];
+    for (const x of [n[0], n.at(-1)]) {
+      if (puntas.has(x) && !out.some((o) => o.cable.id === otro.id)) out.push({ cable: otro, elemento: x });
+    }
+  }
+  return out;
+}
+
+// El lado de un cable que hay en un elemento donde termina o empieza: 'a' si termina
+// ahí (el tramo va hacia su comienzo), 'b' si empieza.
+const ladoEnPunta = (cable, x) => ((cable.properties.nodos ?? []).at(-1) === x ? 'a' : 'b');
+
+// Qué pasaría al unir dos cables en el elemento x: empalmes directos fibra con fibra
+// entre los dos (se quitan: la fibra pasa de largo), fibras sueltas de los dos lados
+// (van a quedar pasando de largo) y uniones con otra cosa (quedan como están).
+export function previaUnion(state, aId, bId, x) {
+  const a = state.cables.get(aId);
+  const b = state.cables.get(bId);
+  if (!a || !b) return { directas: 0, sueltas: 0, otras: 0 };
+  const la = ladoEnPunta(a, x);
+  const lb = ladoEnPunta(b, x);
+  const usados = new Map();
+  for (const f of indice(state).fusionesEn.get(x) ?? []) {
+    usados.set(f.a, f.b);
+    usados.set(f.b, f.a);
+  }
+  let directas = 0;
+  let sueltas = 0;
+  let otras = 0;
+  for (let n = 1; n <= a.properties.fibras; n += 1) {
+    const ea = extremoCable(aId, la, n);
+    const eb = extremoCable(bId, lb, n);
+    if (usados.get(ea) === eb) directas += 1;
+    else if (!usados.has(ea) && !usados.has(eb)) sueltas += 1;
+    else otras += Number(usados.has(ea)) + Number(usados.has(eb));
+  }
+  return { directas, sueltas, otras };
+}
+
+// Dónde queda el corte de un cable si se toca en `punto` (en píxeles de la pantalla, con
+// `proyectar` que pasa [lon, lat] a {x, y}): sobre un punto del cable que no sea una
+// punta (a menos de `iman` píxeles), o en un punto nuevo sobre el tramo más cercano.
+//   { indice } | { tramo, punto: [lon, lat] }, con la distancia; null si el cable no existe.
+export function lugarDeCorte(cable, punto, proyectar, desproyectar, iman = 14) {
+  const coords = cable?.geometry.coordinates;
+  if (!coords || coords.length < 2) return null;
+  const pts = coords.map(proyectar);
+  let mejor = null;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const p = pts[i];
+    const q = pts[i + 1];
+    const dx = q.x - p.x;
+    const dy = q.y - p.y;
+    const l2 = dx * dx + dy * dy;
+    const u = l2 ? Math.max(0, Math.min(1, ((punto.x - p.x) * dx + (punto.y - p.y) * dy) / l2)) : 0;
+    const x = p.x + u * dx;
+    const y = p.y + u * dy;
+    const d = Math.hypot(punto.x - x, punto.y - y);
+    if (!mejor || d < mejor.distancia) mejor = { tramo: i, u, x, y, distancia: d };
+  }
+  // ¿Cae sobre un punto del cable?
+  let vertice = null;
+  pts.forEach((p, k) => {
+    const d = Math.hypot(punto.x - p.x, punto.y - p.y);
+    if (d <= iman && (!vertice || d < vertice.d)) vertice = { k, d };
+  });
+  if (vertice) return { indice: vertice.k, distancia: mejor.distancia, punta: vertice.k === 0 || vertice.k === pts.length - 1 };
+  const ll = desproyectar({ x: mejor.x, y: mejor.y });
+  return { tramo: mejor.tramo, punto: ll, distancia: mejor.distancia, punta: false };
+}
+
 // ------------------------------------------------------- traza al nodo
 
 // Los cables como un grafo entre elementos: de cada elemento pegado a un cable, al

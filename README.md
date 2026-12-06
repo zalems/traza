@@ -1,4 +1,4 @@
-# Plataforma FTTH · kit 0.15.0
+# Plataforma FTTH · kit 0.16.0
 
 Plataforma web para registrar de forma gráfica el despliegue de redes FTTH:
 mapa de fondo, login, las herramientas para cargar la red (postes, cajas,
@@ -107,6 +107,14 @@ se consultan recién cuando alguien las elige.
   brasileños: verde, amarillo, blanco…), tendido, reservas en metros; el
   largo se calcula solo. La ficha del cable muestra sus fibras por tubo, en
   colores, y en qué cartas está unida cada una.
+- **Cortar un cable y volver a unirlo.** En la ficha de un cable, "Cortar" y un
+  toque sobre el cable: en una caja, NAP, botella o nodo se corta ahí; en un
+  poste o en un punto suelto se agrega una botella. Quedan dos cables (el
+  segundo, "T1 (2)") con las fibras que pasaban empalmadas en el corte, así
+  que la luz y la traza siguen igual, y cada pedazo se edita por separado: se
+  cambia el trazado de un tramo sin tocar todo el troncal. La ficha ofrece
+  volver a unirlo con el cable que sigue (dice antes qué empalmes se quitan);
+  la botella que puso el corte, si queda vacía, se quita.
 - **Carta de empalme.** En botellas, cajas, NAP y nodos, el botón "Carta de
   empalme" muestra los cables que llegan, con sus tubos y fibras en colores:
   a la izquierda lo que viene del nodo y a la derecha lo que sale (se puede
@@ -118,7 +126,11 @@ se consultan recién cuando alguien las elige.
   conector; en el nodo, las placas de la OLT con sus puertos PON (ver el
   punto siguiente). "Ver lista" la muestra como tabla y "Copiar" la deja como
   texto para mandar por mensaje. Si un cable termina cerca sin quedar pegado,
-  la carta ofrece pegarlo.
+  la carta ofrece pegarlo. Con "Luz", los pelos que llevan la potencia de una
+  placa de OLT corren en el sentido de la luz y cada unión dice sus dBm; lo
+  demás queda atenuado (se recuerda en el navegador). Con la señal prendida,
+  en el mapa se mueven los cables que llevan esa potencia y de cerca dicen
+  con cuánto llegan.
 - **Las placas de la OLT en el nodo, con su lectura.** En la carta de un nodo,
   "Agregar placa de OLT" pregunta **qué placa de la OLT es**: ofrece las placas
   PON de las OLT que traza lee en esa red (las del panel y las leídas directo)
@@ -911,6 +923,13 @@ la carta, traer una caja a su ubicación de Wispro (sola y desde una zona) y
 copiar sus coordenadas. Falta verlo con el Wispro de verdad: si alguna cuenta
 carga el puerto de la NAP en el contrato, con qué nombre lo entrega su API
 (traza busca `nap_port`, `nap_port_number` y `port_number`).
+
+Cortar y unir cables y la luz animada (0.16.0) se probaron con las pruebas
+de la API y en Chromium (`corte.mjs`: escritorio, teléfono y aspecto claro):
+cortar el troncal en un punto suelto, que la traza siga por la fibra, cambiar
+el trazado de un pedazo, volver a unirlos y que la botella del corte se vaya;
+"Luz" en la carta y los cables con potencia en el mapa. Falta en un teléfono
+de verdad: tocar el cable justo para cortarlo.
 
 No se pudo probar, y hay que mirarlo en el uso real:
 

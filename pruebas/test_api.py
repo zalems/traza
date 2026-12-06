@@ -401,6 +401,85 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(hist[0]["tabla"], "fusiones")
         self.assertEqual(hist[0]["accion"], "borrar")
 
+    def test_cortar_y_unir_un_cable(self):
+        """Cortar el troncal en dos (en una botella que ya está, en un poste y en un punto
+        suelto) sin perder la luz: las fibras que pasaban quedan empalmadas y las uniones
+        de más adelante pasan al cable nuevo. Y volver a unirlos."""
+        x = self.armar("Corte")
+        t, r, bot, nap = x["t"], x["r"], x["bot"], x["nap"]
+        red = x["red"]
+        # En BOT: T:a:5 va a R; en la NAP termina T (lado a) con la fibra 1 unida a la bajada D.
+        self.unir(bot, [(f"c{t}:a:5", f"c{r}:b:1")])
+        self.unir(nap, [(f"c{t}:a:1", f"c{x['d']}:b:1")])
+        self.ok("PUT", f"/api/elementos/{nap['id']}", {"carta": {"lados": {f"c{t}:a": "i"}, "pos": {f"c{t}:a": [1, 2]}}})
+        v = self.ok("GET", f"/api/red?red={red}")["cables"]["features"]
+        tv = next(c for c in v if c["id"] == t)["properties"]["version"]
+        # 1. Corte en BOT (índice 1): T queda NODO-BOT, el nuevo BOT-P-NAP.
+        res = self.ok("POST", f"/api/cables/{t}/cortar", {"indice": 1, "version": tv})
+        a, b = res["cables"]
+        self.assertEqual((a["id"], a["properties"]["nodos"]), (t, [x["nodo"]["id"], bot["id"]]))
+        self.assertEqual(b["properties"]["nodos"], [bot["id"], x["poste"]["id"], nap["id"]])
+        self.assertEqual((b["properties"]["nombre"], b["properties"]["fibras"]), ("T (2)", 24))
+        bid = b["id"]
+        self.assertEqual(res["corte"], {"elemento": bot["id"], "nombre": "BOT", "nuevo": bid, "botella": None, "empalmadas": 23})
+        fus = {(f["a"], f["b"]) for f in self.ok("GET", f"/api/red?red={red}")["fusiones"]}
+        self.assertIn((f"c{t}:a:5", f"c{r}:b:1"), fus)  # la de R queda igual (era del lado a)
+        self.assertIn((f"c{bid}:a:1", f"c{x['d']}:b:1"), fus)  # la de la NAP pasó al cable nuevo
+        self.assertIn((f"c{t}:a:2", f"c{bid}:b:2"), fus)  # lo que pasaba, empalmado
+        self.assertNotIn((f"c{t}:a:5", f"c{bid}:b:5"), fus)  # la 5 ya estaba cortada
+        self.assertEqual(len(fus), 2 + 23)
+        nap_carta = next(e for e in res["elementos"] if e["id"] == nap["id"])["properties"]["carta"]
+        self.assertEqual(nap_carta, {"lados": {f"c{bid}:a": "i"}, "pos": {f"c{bid}:a": [1, 2]}})
+        # La punta no se corta; un elemento que no existe o una versión vieja, tampoco.
+        self.assertEqual(self.pedir("POST", f"/api/cables/{t}/cortar", {"indice": 1})[0], 400)
+        self.assertEqual(self.pedir("POST", f"/api/cables/{t}/cortar", {"indice": 0})[0], 400)
+        self.assertEqual(self.pedir("POST", f"/api/cables/{t}/cortar", {"indice": 1, "version": 1})[0], 409)
+        self.assertEqual(self.pedir("POST", f"/api/cables/{t}/cortar", {})[0], 400)
+        self.assertEqual(self.pedir("POST", "/api/cables/999999/cortar", {"indice": 1})[0], 404)
+        # 2. Corte en el poste del cable nuevo: se agrega una botella colgada del poste.
+        res2 = self.ok("POST", f"/api/cables/{bid}/cortar", {"indice": 1, "nombre": "BOT-P"})
+        nueva = res2["corte"]["botella"]
+        self.assertIsNotNone(nueva)
+        bot2 = next(e for e in res2["elementos"] if e["id"] == nueva)
+        self.assertEqual((bot2["properties"]["tipo"], bot2["properties"]["nombre"], bot2["geometry"]["coordinates"]),
+                         ("botella", "BOT-P", x["poste"]["geometry"]["coordinates"]))
+        self.assertEqual(res2["corte"]["empalmadas"], 24)
+        cid = res2["corte"]["nuevo"]
+        # 3. Y volverlo a unir: la botella del corte, vacía, se va; el poste vuelve a quedar suelto en ese punto.
+        res3 = self.ok("POST", "/api/cables/unir", {"a": bid, "b": cid})
+        self.assertEqual(res3["union"], {"elemento": nueva, "empalmes_quitados": 24, "botella_quitada": True})
+        unido = res3["cables"][0]
+        self.assertEqual(unido["properties"]["nodos"], [bot["id"], None, nap["id"]])
+        self.assertTrue(res3["cables"][1]["borrado"])
+        fus = {(f["a"], f["b"]) for f in self.ok("GET", f"/api/red?red={red}")["fusiones"]}
+        self.assertIn((f"c{bid}:a:1", f"c{x['d']}:b:1"), fus)
+        self.assertEqual(len(fus), 2 + 23)
+        # 4. Corte en un punto suelto (sobre el tramo), y unir dándolo vuelta: el nuevo dibujado al revés.
+        res4 = self.ok("POST", f"/api/cables/{t}/cortar", {"tramo": 0, "punto": [-58.169, -26.180]})
+        eid = res4["corte"]["nuevo"]
+        res5 = self.ok("POST", "/api/cables/unir", {"a": eid, "b": t})
+        self.assertEqual(res5["cables"][0]["id"], eid)
+        self.assertEqual(res5["cables"][0]["properties"]["nodos"], [x["nodo"]["id"], None, bot["id"]])
+        fus = {(f["a"], f["b"]) for f in self.ok("GET", f"/api/red?red={red}")["fusiones"]}
+        self.assertIn((f"c{eid}:a:5", f"c{r}:b:1"), fus)
+        self.assertIn((f"c{eid}:a:2", f"c{bid}:b:2"), fus)
+        # 5. Dos cables que salen los dos de BOT (uno dibujado "al revés"): el segundo se da vuelta.
+        q = self.ok("POST", "/api/cables", {"red": red, "nombre": "Q", "fibras": 12, "nodos": [bot["id"], None],
+                                            "coords": [bot["geometry"]["coordinates"], [-58.168, -26.182]]}, status=201)["cable"]
+        self.unir(bot, [(f"c{q['id']}:b:3", f"c{r}:b:3"), (f"c{q['id']}:b:4", f"c{r}:b:7")])
+        res6 = self.ok("POST", "/api/cables/unir", {"a": r, "b": q["id"]})
+        self.assertEqual(res6["union"]["empalmes_quitados"], 1)
+        self.assertEqual(res6["cables"][0]["properties"]["nodos"], [None, bot["id"], x["nap2"]["id"]])
+        fus = {(f["a"], f["b"]) for f in self.ok("GET", f"/api/red?red={red}")["fusiones"]}
+        self.assertIn((f"c{r}:a:4", f"c{r}:b:7"), fus)  # la cruzada queda, con el lado dado vuelta
+        self.assertNotIn((f"c{r}:a:3", f"c{r}:b:3"), fus)
+        # No se unen cables con distintas fibras ni que no se tocan.
+        self.assertEqual(self.pedir("POST", "/api/cables/unir", {"a": eid, "b": r})[0], 400)
+        self.assertEqual(self.pedir("POST", "/api/cables/unir", {"a": eid, "b": x["d"]})[0], 400)
+        hist = self.ok("GET", f"/api/historial?red={red}")["historial"]
+        self.assertIn("unir", [h["accion"] for h in hist])
+        self.assertIn("cortar", [h["accion"] for h in hist])
+
     def test_splitters(self):
         x = self.armar("Splitters")
         nap, bot, nodo = x["nap"], x["bot"], x["nodo"]

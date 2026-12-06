@@ -4,14 +4,14 @@
 // Une mapa, red y API.
 
 import { api } from './api.js';
-import { ELEMENTOS, conArticulo, formatLargo } from './modelo.js';
+import { ELEMENTOS, conArticulo, formatLargo, sugerirNombre } from './modelo.js';
 import { svgIcono } from './iconos.js';
 import { setupRed } from './red.js';
 import { setupFicha } from './ficha.js';
 import { setupCarta } from './carta.js';
 import { setupSenal } from './senal.js';
 import { setupOlt } from './olt.js';
-import { arbolDePuerto, coloresDeTramo, extremoEquipo, recorrido, trazaAlNodo } from './fibras.js';
+import { arbolDePuerto, coloresDeTramo, extremoEquipo, lugarDeCorte, recorrido, trazaAlNodo } from './fibras.js';
 import { setupFiltros } from './filtros.js';
 import { cajaDe, resumenZona, tablaCoordenadas } from './zona.js';
 import { setupPasar } from './pasar.js';
@@ -48,7 +48,7 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
   const mira = $('mira');
   const canvas = map.getCanvas();
 
-  let modo = 'ver'; // ver | punto | cable | mover | trazado | zona
+  let modo = 'ver'; // ver | punto | cable | mover | trazado | zona | cortar
   let tipoPunto = null;
   let moviendo = null; // elemento que se está moviendo
   let vertices = []; // cable en curso: [{ lngLat, nodo }]
@@ -59,6 +59,8 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
   // Marcar una zona para contar lo que hay: la primera esquina (o donde se apretó el mouse).
   let zona = null; // { inicio: LngLat | null, presion: { lngLat, point } | null, arrastrando }
   let zonaVista = null; // la zona que muestra la ficha: [oeste, sur, este, norte]
+  // Cortar un cable: cuál y dónde (lo que devuelve lugarDeCorte, con lo que va a pasar ahí).
+  let corte = null; // { feature, lugar: null | { indice | tramo, punto, … }, enviando }
 
   // ------------------------------------------------------------- errores
 
@@ -177,6 +179,35 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
       moviendo = feature;
       red.seleccionar('elemento', feature.id);
       pista();
+    },
+    // Cortar un cable en dos: se elige el punto en el mapa y se confirma.
+    cortarCable(feature) {
+      ficha.cerrar();
+      setModo('cortar');
+      corte = { feature, lugar: null, enviando: false };
+      red.seleccionar('cable', feature.id);
+      pista();
+    },
+    // Volver a hacer uno con dos cables que terminan en el mismo elemento.
+    async unirCables(a, b) {
+      const redId = red.state.red;
+      const fa = red.state.cables.get(a.id) ?? a;
+      const fb = red.state.cables.get(b.id) ?? b;
+      try {
+        const res = await api('api/cables/unir', {
+          method: 'POST',
+          body: { a: fa.id, b: fb.id, version_a: fa.properties.version, version_b: fb.properties.version },
+        });
+        if (otraRed(redId)) return;
+        red.aplicar(res);
+        const u = res.union;
+        toast(`${fa.properties.nombre || 'Cable'} y ${fb.properties.nombre || 'el otro'} son un solo cable${u.botella_quitada ? ' (se quitó la botella del corte)' : ''}`);
+        acciones.seleccionar('cable', fa.id);
+      } catch (err) {
+        if (otraRed(redId)) return;
+        if (err.status === 409 && err.data?.actual) red.aplicar({ cable: err.data.actual });
+        notify(err.message);
+      }
     },
     editarTrazado(feature) {
       ficha.cerrar();
@@ -641,6 +672,54 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
     map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]], { padding, maxZoom: 18, duration: 500 });
   }
 
+  // ----------------------------------------------------------- cortar
+
+  // Qué va a pasar con el corte elegido: en una caja con carta se corta ahí; en un
+  // poste o en un punto suelto se agrega una botella.
+  function textoCorte({ feature, lugar }) {
+    const props = feature.properties;
+    const x = lugar.indice !== undefined ? props.nodos?.[lugar.indice] : null;
+    const el = x !== null && x !== undefined ? red.state.elementos.get(x) : null;
+    const conCarta = el && ['nodo', 'caja', 'nap', 'botella'].includes(el.properties.tipo);
+    const sigue = `${props.nombre || 'el cable'} (2)`;
+    if (conCarta) return `Cortar en ${el.properties.nombre}: las fibras que pasan quedan empalmadas ahí y de ahí en adelante es «${sigue}».`;
+    const botella = nombreBotellaCorte();
+    if (el) return `Cortar en ${el.properties.nombre}: se agrega la botella ${botella} en el poste, con las fibras empalmadas, y de ahí en adelante es «${sigue}».`;
+    return `Cortar acá: se agrega la botella ${botella}, con las fibras empalmadas, y de ahí en adelante es «${sigue}».`;
+  }
+
+  const nombreBotellaCorte = () => sugerirNombre(ELEMENTOS.botella.prefijo, red.nombres('elemento', 'botella'));
+
+  async function confirmarCorte() {
+    if (!corte?.lugar || corte.enviando) return;
+    const redId = red.state.red;
+    const { feature, lugar } = corte;
+    const body = { version: feature.properties.version, nombre: nombreBotellaCorte() };
+    if (lugar.indice !== undefined) body.indice = lugar.indice;
+    else Object.assign(body, { tramo: lugar.tramo, punto: lugar.punto });
+    corte.enviando = true;
+    pista();
+    try {
+      const res = await api(`api/cables/${feature.id}/cortar`, { method: 'POST', body });
+      if (otraRed(redId)) return;
+      red.aplicar(res);
+      setModo('ver');
+      const nuevo = res.cables[1];
+      const donde = res.corte.botella ? `la botella nueva ${res.corte.nombre}` : res.corte.nombre;
+      toast(`${feature.properties.nombre || 'Cable'} cortado en ${donde}: de ahí en adelante es «${nuevo.properties.nombre || 'otro cable'}»`);
+      acciones.seleccionar('cable', nuevo.id);
+    } catch (err) {
+      if (otraRed(redId)) return;
+      if (corte) corte.enviando = false;
+      if (err.status === 409 && err.data?.actual) {
+        red.aplicar({ cable: err.data.actual });
+        if (corte) corte.feature = err.data.actual;
+      }
+      notify(err.message);
+      pista();
+    }
+  }
+
   // ------------------------------------------------------------- zona
 
   // Muestra lo que hay en una zona: la marca en el mapa y abre su resumen en la ficha. Las
@@ -862,6 +941,7 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
       if (!map.dragPan.isEnabled()) map.dragPan.enable();
       if (!zonaVista) red.dibujarZona(null);
     }
+    corte = null;
     if (nuevo === 'zona') {
       zona = { inicio: null, presion: null, arrastrando: false };
       zonaVista = null;
@@ -919,6 +999,15 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
       if (vertices.length >= 2) items.push(boton('Terminar', terminarCable, { clase: 'primario' }));
       if (vertices.length) items.push(boton('Deshacer', deshacerVertice));
       items.push(boton(vertices.length ? 'Cancelar' : 'Listo', () => setModo('ver')));
+    } else if (modo === 'cortar' && corte) {
+      const props = corte.feature.properties;
+      if (!corte.lugar) {
+        texto = `Tocá ${props.nombre || 'el cable'} donde lo querés cortar: en una caja o botella, en un poste o en cualquier punto.`;
+      } else {
+        texto = textoCorte(corte);
+        items.push(boton(corte.enviando ? 'Cortando…' : 'Cortar acá', () => confirmarCorte(), { clase: 'primario', disabled: corte.enviando }));
+      }
+      items.push(boton('Cancelar', () => volverAFicha('cable', corte.feature)));
     } else if (modo === 'zona' && zona) {
       if (!zona.inicio) {
         texto = t ? 'Tocá una esquina de la zona que querés contar.' : 'Arrastrá con el mouse sobre la zona que querés contar (o hacé clic en dos esquinas).';
@@ -1258,6 +1347,27 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
 
   map.on('click', (event) => {
     if (arrastre) return;
+    if (modo === 'cortar' && corte && !corte.enviando) {
+      const cable = red.state.cables.get(corte.feature.id);
+      const lugar = lugarDeCorte(cable, event.point, (c) => map.project(c), (p) => {
+        const ll = map.unproject([p.x, p.y]);
+        return [ll.lng, ll.lat];
+      }, tactil() ? 22 : 14);
+      if (!lugar || lugar.distancia > (tactil() ? 36 : 24)) {
+        toast(`Tocá sobre ${corte.feature.properties.nombre || 'el cable'}`);
+        return;
+      }
+      if (lugar.punta) {
+        toast('Ahí termina el cable: no hay nada que cortar');
+        return;
+      }
+      corte.feature = cable;
+      corte.lugar = lugar;
+      const donde = lugar.indice !== undefined ? cable.geometry.coordinates[lugar.indice] : lugar.punto;
+      red.dibujar([red.punto(donde, { clase: 'marca' })]);
+      pista();
+      return;
+    }
     if (modo === 'zona' && zona) {
       if (zona.recienArrastrada) {
         zona.recienArrastrada = false;

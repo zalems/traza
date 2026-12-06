@@ -27,6 +27,11 @@ usuario no puede ver responde 403.
   POST   /api/cables                   {red, nombre, tipo, fibras, por_tubo, colores, estado, tendido, coords, nodos, datos, notas}
   PUT    /api/cables/ID
   DELETE /api/cables/ID?version=V      también quita las uniones de sus fibras
+  POST   /api/cables/ID/cortar         {indice | tramo + punto, version, nombre?, nombre_b?}: lo corta en dos (en una
+                                       caja, NAP, botella o nodo, o en una botella nueva), con las fibras que pasaban
+                                       empalmadas y las uniones de más adelante en el cable nuevo
+  POST   /api/cables/unir              {a, b, version_a, version_b}: vuelve a hacer uno con dos que terminan en el
+                                       mismo elemento (queda a; los empalmes directos entre los dos se quitan)
   POST   /api/equipos                  {elemento, tipo, nombre, entradas, salidas, datos, notas}: splitter u OLT
                                        (OLT: datos.desde 0 o 1, cómo se numeran los puertos al mostrarlos;
                                        datos.olt y datos.placa "0/13", la placa real que es, de una OLT que
@@ -1280,6 +1285,292 @@ class Store:
         return {"ok": True, "cables": [{"id": cable_id, "borrado": True, "modificado_por": usuario, "version": v}],
                 "fusiones": fusiones, "version": v}
 
+    # --- cortar un cable en dos y volver a unirlos
+    def _renombrar_carta(self, element_id, cambios: dict, version, t, usuario):
+        """Cambia en la disposición de la carta de un elemento las claves de un cable
+        ("c12:a" -> "c40:a"): de qué lado va, en qué orden y dónde quedó. None si no cambia nada."""
+        row = self.get_element(element_id)
+        if row is None:
+            return None
+        carta = json.loads(row["carta"] or "{}")
+        if not isinstance(carta, dict) or not carta:
+            return None
+        nueva = {}
+        cambio = False
+        for key, value in carta.items():
+            if key == "lados" and isinstance(value, dict):
+                nueva[key] = {cambios.get(k, k): v for k, v in value.items()}
+            elif key == "orden" and isinstance(value, list):
+                nueva[key] = [cambios.get(k, k) for k in value]
+            elif key == "pos" and isinstance(value, dict):
+                nueva[key] = {cambios.get(k, k): v for k, v in value.items()}
+            else:
+                nueva[key] = value
+            cambio = cambio or nueva[key] != value
+        if not cambio:
+            return None
+        self.conn().execute(
+            "UPDATE elementos SET carta = ?, modificado = ?, modificado_por = ?, version = ? WHERE id = ?",
+            (json.dumps(nueva), t, usuario, version, element_id),
+        )
+        return self.element_feature(self.get_element(element_id))
+
+    def _origen_corte(self, element_id) -> bool:
+        """El elemento lo agregó un corte de cable (una botella puesta por traza)."""
+        row = self.conn().execute(
+            "SELECT detalle FROM historial WHERE tabla = 'elementos' AND registro_id = ? AND accion = 'crear' ORDER BY id LIMIT 1",
+            (element_id,),
+        ).fetchone()
+        return bool(row) and json.loads(row["detalle"] or "{}").get("origen") == "corte"
+
+    def cortar_cable(self, cable_id: int, data: dict, expected, usuario: str) -> dict:
+        """Corta un cable en dos: el primer pedazo sigue siendo el mismo cable y el
+        segundo es uno nuevo, con las mismas fibras. El corte va en un punto del cable
+        (indice) o en un punto nuevo sobre un tramo (tramo, punto). Si ahí hay una caja,
+        NAP, botella o nodo, se corta en ella; si no (un poste o un punto suelto), se
+        agrega una botella. Las fibras que pasaban de largo quedan empalmadas en el
+        corte y las uniones de más adelante pasan al cable nuevo: la luz sigue igual."""
+        t = now_iso()
+        self.begin()
+        try:
+            row = self.get_cable(cable_id)
+            if row is None:
+                raise ApiError(HTTPStatus.NOT_FOUND, "Ese cable ya no existe: lo borró otro usuario.")
+            self.check_version(row, expected, self.cable_feature)
+            red_id = row["red_id"]
+            coords, nodos = json.loads(row["coords"]), json.loads(row["nodos"])
+            if data.get("tramo") is not None:
+                i = data["tramo"]
+                if not 0 <= i < len(coords) - 1:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Ese tramo no es del cable.")
+                lon, lat = data["punto"]
+                coords.insert(i + 1, [lon, lat])
+                nodos.insert(i + 1, None)
+                k = i + 1
+            else:
+                k = data["indice"]
+            if not 0 < k < len(coords) - 1:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Ahí termina el cable: no hay nada que cortar.")
+            v = self.next_version()
+            elementos = {}
+            nuevo_elemento = None
+            x = nodos[k]
+            elemento = self.get_element(x) if x is not None else None
+            if elemento is None or elemento["tipo"] not in TIPOS_CON_CARTA:
+                # Un corte va en una caja de empalme: en un poste, la botella va colgada de él.
+                lon, lat = (elemento["lon"], elemento["lat"]) if elemento is not None else coords[k]
+                nombre = data.get("nombre") or "Corte"
+                x = self._insertar(red_id, {"tipo": "botella", "nombre": nombre, "lon": lon, "lat": lat}, usuario, t, v,
+                                   origen="corte")
+                nodos[k] = x
+                coords[k] = [lon, lat]
+                nuevo_elemento = x
+            elif nodos.count(x) > 1:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "El cable pasa dos veces por ese elemento.")
+            coords_a, nodos_a = coords[:k + 1], nodos[:k + 1]
+            coords_b, nodos_b = coords[k:], nodos[k:]
+            self._anchor(red_id, coords_a, nodos_a)
+            self._anchor(red_id, coords_b, nodos_b)
+            datos = json.loads(row["datos"] or "{}")
+            datos_b = {key: val for key, val in datos.items() if key != "reserva"}  # la reserva queda en el primero
+            nombre_b = data.get("nombre_b") or (f"{row['nombre']} (2)"[:MAX_NOMBRE] if row["nombre"] else "")
+            cur = self.conn().execute(
+                "INSERT INTO cables (red_id, tipo, nombre, fibras, por_tubo, colores, estado, tendido, coords, nodos, "
+                "largo_m, datos, notas, creado, creado_por, modificado, modificado_por, version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (red_id, row["tipo"], nombre_b, row["fibras"], row["por_tubo"], row["colores"], row["estado"],
+                 row["tendido"], json.dumps(coords_b), json.dumps(nodos_b), line_length_m(coords_b),
+                 json.dumps(datos_b, ensure_ascii=False), row["notas"], t, usuario, t, usuario, v),
+            )
+            b_id = cur.lastrowid
+            self.conn().execute(
+                "UPDATE cables SET coords = ?, nodos = ?, largo_m = ?, modificado = ?, modificado_por = ?, version = ? WHERE id = ?",
+                (json.dumps(coords_a), json.dumps(nodos_a), line_length_m(coords_a), t, usuario, v, cable_id),
+            )
+            self._save_anchors(cable_id, nodos_a)
+            self._save_anchors(b_id, nodos_b)
+            # Las uniones de más adelante (y las del lado de salida en el corte) pasan al cable nuevo.
+            despues = {n for j, n in enumerate(nodos) if n is not None and j > k}
+            fusiones = []
+            usadas = set()
+            for f in self._cable_fusions(cable_id):
+                nuevo = {}
+                for key in ("a", "b"):
+                    kind, ident, lado, n = parse_extremo(f[key])
+                    if kind == "c" and ident == cable_id and (f["elemento_id"] in despues or (f["elemento_id"] == x and lado == "b")):
+                        nuevo[key] = f"c{b_id}:{lado}:{n}"
+                fa, fb = nuevo.get("a", f["a"]), nuevo.get("b", f["b"])
+                if f["elemento_id"] == x:
+                    usadas.update((fa, fb))
+                if nuevo:
+                    self.conn().execute(
+                        "UPDATE fusiones SET a = ?, b = ?, modificado = ?, modificado_por = ?, version = ? WHERE id = ?",
+                        (fa, fb, t, usuario, v, f["id"]),
+                    )
+                    fusiones.append(self.fusion_json(self.get_fusion(f["id"])))
+            # Las fibras que pasaban de largo por el corte quedan empalmadas.
+            empalmadas = 0
+            for n in range(1, row["fibras"] + 1):
+                a, b = f"c{cable_id}:a:{n}", f"c{b_id}:b:{n}"
+                if a in usadas or b in usadas:
+                    continue
+                cur = self.conn().execute(
+                    "INSERT INTO fusiones (red_id, elemento_id, a, b, tipo, notas, creado, creado_por, modificado, "
+                    "modificado_por, version) VALUES (?, ?, ?, ?, 'fusion', '', ?, ?, ?, ?, ?)",
+                    (red_id, x, a, b, t, usuario, t, usuario, v),
+                )
+                fusiones.append(self.fusion_json(self.get_fusion(cur.lastrowid)))
+                empalmadas += 1
+            # La disposición de las cartas: el cable nuevo donde estaba el viejo.
+            for e in sorted(despues | {x}):
+                cambios = {f"c{cable_id}:b": f"c{b_id}:b"} if e == x else {f"c{cable_id}:a": f"c{b_id}:a", f"c{cable_id}:b": f"c{b_id}:b"}
+                feat = self._renombrar_carta(e, cambios, v, t, usuario)
+                if feat:
+                    elementos[e] = feat
+            if nuevo_elemento is not None:
+                elementos[nuevo_elemento] = self.element_feature(self.get_element(nuevo_elemento))
+            nombre_x = self.get_element(x)["nombre"] or "el corte"
+            self.log_change(red_id, usuario, "cortar", "cables", cable_id,
+                            {"nombre": row["nombre"], "nuevo": b_id, "elemento": x, "empalmadas": empalmadas,
+                             "antes": self.cable_feature(row)})
+            self.log_change(red_id, usuario, "crear", "cables", b_id,
+                            {"tipo": row["tipo"], "nombre": nombre_b, "origen": "corte", "de": cable_id})
+            out = {
+                "cables": [self.cable_feature(self.get_cable(cable_id)), self.cable_feature(self.get_cable(b_id))],
+                "elementos": list(elementos.values()),
+                "fusiones": fusiones,
+                "corte": {"elemento": x, "nombre": nombre_x, "nuevo": b_id, "botella": nuevo_elemento, "empalmadas": empalmadas},
+                "version": v,
+            }
+            self.commit()
+        except Exception:
+            self.rollback()
+            raise
+        return out
+
+    def unir_cables(self, a_id: int, b_id: int, version_a, version_b, usuario: str) -> dict:
+        """Vuelve a hacer un solo cable con dos que terminan en el mismo elemento (lo
+        contrario de cortar): queda el primero, con el trazado de los dos. Los empalmes
+        de fibra con fibra entre los dos se quitan (la fibra pasa de largo) y las demás
+        uniones del segundo pasan al primero. Si el elemento era la botella que puso el
+        corte y queda vacía, se quita."""
+        t = now_iso()
+        self.begin()
+        try:
+            ra, rb = self.get_cable(a_id), self.get_cable(b_id)
+            if ra is None or rb is None:
+                raise ApiError(HTTPStatus.NOT_FOUND, "Uno de los cables ya no existe: lo borró otro usuario.")
+            if a_id == b_id:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Es el mismo cable.")
+            self.check_version(ra, version_a, self.cable_feature)
+            self.check_version(rb, version_b, self.cable_feature)
+            if ra["red_id"] != rb["red_id"]:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Los cables son de redes distintas.")
+            for campo, texto in (("fibras", "cantidad de fibras"), ("por_tubo", "cantidad de fibras por tubo"),
+                                 ("colores", "código de colores")):
+                if ra[campo] != rb[campo]:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, f"Los cables tienen distinta {texto}: no se pueden unir.")
+            ca, na = json.loads(ra["coords"]), json.loads(ra["nodos"])
+            cb, nb = json.loads(rb["coords"]), json.loads(rb["nodos"])
+            # Dónde se tocan: una punta de cada uno sobre el mismo elemento. El primero no se da vuelta.
+            x = None
+            for xa in (na[-1], na[0]):
+                if xa is not None and xa in (nb[0], nb[-1]):
+                    x = xa
+                    break
+            if x is None:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Los cables no terminan en el mismo elemento: no se pueden unir.")
+            vuelta = (na[-1] == x and nb[-1] == x) or (na[0] == x and nb[0] == x)
+            if vuelta:
+                cb, nb = cb[::-1], nb[::-1]
+            if na[-1] == x:
+                coords, nodos = ca + cb[1:], na + nb[1:]
+            else:
+                coords, nodos = cb + ca[1:], nb + na[1:]
+            coords = self._anchor(ra["red_id"], coords, nodos)
+            v = self.next_version()
+            flip = {"a": "b", "b": "a"}
+            # Las uniones del segundo pasan al primero (con los lados dados vuelta si se dio vuelta).
+            fusiones, quitadas = [], []
+            for f in self._cable_fusions(b_id):
+                nuevo = {}
+                for key in ("a", "b"):
+                    kind, ident, lado, n = parse_extremo(f[key])
+                    if kind == "c" and ident == b_id:
+                        nuevo[key] = f"c{a_id}:{flip[lado] if vuelta else lado}:{n}"
+                fa, fb = nuevo.get("a", f["a"]), nuevo.get("b", f["b"])
+                pa, pb = parse_extremo(fa), parse_extremo(fb)
+                directa = (f["elemento_id"] == x and pa[0] == pb[0] == "c" and pa[1] == pb[1] == a_id
+                           and pa[3] == pb[3] and pa[2] != pb[2])
+                if directa:
+                    quitadas.append(f)
+                    continue
+                self.conn().execute(
+                    "UPDATE fusiones SET a = ?, b = ?, modificado = ?, modificado_por = ?, version = ? WHERE id = ?",
+                    (fa, fb, t, usuario, v, f["id"]),
+                )
+                fusiones.append(self.fusion_json(self.get_fusion(f["id"])))
+            fusiones += self._drop_fusions(quitadas, v, t, usuario)
+            datos = json.loads(ra["datos"] or "{}")
+            reserva = (datos.get("reserva") or 0) + (json.loads(rb["datos"] or "{}").get("reserva") or 0)
+            if reserva:
+                datos["reserva"] = reserva
+            self.conn().execute(
+                "UPDATE cables SET coords = ?, nodos = ?, largo_m = ?, datos = ?, modificado = ?, modificado_por = ?, version = ? WHERE id = ?",
+                (json.dumps(coords), json.dumps(nodos), line_length_m(coords), json.dumps(datos, ensure_ascii=False),
+                 t, usuario, v, a_id),
+            )
+            self.conn().execute(
+                "UPDATE cables SET borrado = ?, modificado = ?, modificado_por = ?, version = ? WHERE id = ?",
+                (t, t, usuario, v, b_id),
+            )
+            self.conn().execute("DELETE FROM anclajes WHERE cable_id = ?", (b_id,))
+            self._save_anchors(a_id, nodos)
+            elementos = {}
+            for e in sorted({n for n in nb if n is not None}):
+                cambios = {f"c{b_id}:{lado}": f"c{a_id}:{flip[lado] if vuelta else lado}" for lado in ("a", "b")}
+                feat = self._renombrar_carta(e, cambios, v, t, usuario)
+                if feat:
+                    elementos[e] = feat
+            # La botella que puso el corte, si quedó vacía, se va: el cable pasa sin cortarse.
+            quitado = None
+            elemento = self.get_element(x)
+            vacia = (elemento is not None and self._origen_corte(x)
+                     and not self._live_fusions("elemento_id = ?", (x,))
+                     and not self.conn().execute("SELECT 1 FROM equipos WHERE elemento_id = ? AND borrado IS NULL", (x,)).fetchone()
+                     and [c["id"] for c in self._attached_cables(x)] == [a_id])
+            if vacia:
+                self.conn().execute(
+                    "UPDATE elementos SET borrado = ?, modificado = ?, modificado_por = ?, version = ? WHERE id = ?",
+                    (t, t, usuario, v, x),
+                )
+                nodos = [None if n == x else n for n in nodos]
+                self.conn().execute("UPDATE cables SET nodos = ? WHERE id = ?", (json.dumps(nodos), a_id))
+                self.conn().execute("DELETE FROM anclajes WHERE elemento_id = ?", (x,))
+                self.log_change(ra["red_id"], usuario, "borrar", "elementos", x,
+                                {"tipo": elemento["tipo"], "nombre": elemento["nombre"], "origen": "unir",
+                                 "antes": self.element_feature(elemento)})
+                quitado = {"id": x, "red": ra["red_id"], "borrado": True, "modificado_por": usuario, "version": v}
+                elementos.pop(x, None)
+            self.log_change(ra["red_id"], usuario, "unir", "cables", a_id,
+                            {"nombre": ra["nombre"], "con": b_id, "elemento": x, "empalmes_quitados": len(quitadas),
+                             "antes": self.cable_feature(ra), "otro": self.cable_feature(rb)})
+            self.log_change(ra["red_id"], usuario, "borrar", "cables", b_id,
+                            {"tipo": rb["tipo"], "nombre": rb["nombre"], "origen": "unir", "con": a_id})
+            out = {
+                "cables": [self.cable_feature(self.get_cable(a_id)),
+                           {"id": b_id, "red": ra["red_id"], "borrado": True, "modificado_por": usuario, "version": v}],
+                "elementos": list(elementos.values()) + ([quitado] if quitado else []),
+                "fusiones": fusiones,
+                "union": {"elemento": x, "empalmes_quitados": len(quitadas), "botella_quitada": quitado is not None},
+                "version": v,
+            }
+            self.commit()
+        except Exception:
+            self.rollback()
+            raise
+        return out
+
     # --- equipos (splitters y OLT)
     def get_equipo(self, equipo_id: int):
         return self.conn().execute("SELECT * FROM equipos WHERE id = ? AND borrado IS NULL", (equipo_id,)).fetchone()
@@ -1913,6 +2204,27 @@ def cable_fields(data: dict, creating: bool) -> dict:
     datos = datos_field(data)
     if datos is not None:
         out["datos"] = datos
+    return out
+
+
+def corte_fields(data: dict) -> dict:
+    """Dónde cortar un cable: {indice} (un punto que ya tiene) o {tramo, punto: [lon, lat]}
+    (uno nuevo sobre ese tramo); nombre de la botella si hace falta y del cable nuevo."""
+    out = {}
+    if data.get("tramo") is not None:
+        out["tramo"] = int_value(data["tramo"], "tramo")
+        punto = data.get("punto")
+        if not isinstance(punto, (list, tuple)) or len(punto) != 2:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Falta el punto del corte.")
+        out["punto"] = list(coord_pair(punto[0], punto[1]))
+    elif data.get("indice") is not None:
+        out["indice"] = int_value(data["indice"], "indice")
+    else:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "Falta dónde cortar (indice, o tramo y punto).")
+    for key in ("nombre", "nombre_b"):
+        value = text_field(data, key, MAX_NOMBRE)
+        if value:
+            out[key] = value
     return out
 
 
@@ -6008,6 +6320,19 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_json()
             red_id = self.red_param(data.get("red"))
             return HTTPStatus.CREATED, store.add_cable(red_id, cable_fields(data, creating=True), user)
+        if path == "/api/cables/unir" and method == "POST":
+            data = self.read_json()
+            a_id = self.objeto_permitido("cables", int_value(data.get("a"), "a"))
+            b_id = self.objeto_permitido("cables", int_value(data.get("b"), "b"))
+            return HTTPStatus.OK, store.unir_cables(a_id, b_id, version_field(data.get("version_a")),
+                                                    version_field(data.get("version_b")), user)
+        if path.startswith("/api/cables/") and path.endswith("/cortar") and method == "POST":
+            cable_id = self.route_id(path[:-len("/cortar")], "/api/cables/")
+            if cable_id is None:
+                raise ApiError(HTTPStatus.NOT_FOUND, "No existe.")
+            self.objeto_permitido("cables", cable_id)
+            data = self.read_json()
+            return HTTPStatus.OK, store.cortar_cable(cable_id, corte_fields(data), version_field(data.get("version")), user)
         cable_id = self.route_id(path, "/api/cables/")
         if cable_id is not None:
             self.objeto_permitido("cables", cable_id)

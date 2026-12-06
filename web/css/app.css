@@ -3112,6 +3112,65 @@ button.integ-enlace:active {
   opacity: 0.42;
 }
 
+/* «Luz» en la carta: lo que lleva la potencia de una placa corre en el sentido de la
+   luz (rayas que avanzan) y dice sus dBm; lo demás queda atenuado */
+.carta-lineas .flujo {
+  display: none;
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-dasharray: 5 9;
+  filter: drop-shadow(0 0 2px var(--luz-c));
+}
+
+.carta.ver-luz .carta-lineas .flujo {
+  display: inline;
+  animation: carta-flujo 0.7s linear infinite;
+}
+
+@keyframes carta-flujo {
+  to { stroke-dashoffset: -14; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .carta.ver-luz .carta-lineas .flujo {
+    animation: none;
+  }
+}
+
+.carta-lineas .flujo-dbm {
+  display: none;
+  fill: var(--ink);
+  font: 700 10px/1 var(--font);
+  paint-order: stroke;
+  stroke: var(--paper);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.carta.ver-luz .carta-lineas .flujo-dbm {
+  display: inline;
+}
+
+.carta.ver-luz .carta-lineas .linea-paso:not(.con-luz),
+.carta.ver-luz .carta-lineas .linea-banda,
+.carta.ver-luz .carta-lineas .paso-borde,
+.carta.ver-luz .carta-lineas .banda-borde,
+.carta.ver-luz .carta-lineas .linea-union:not(.con-luz) {
+  opacity: 0.22;
+}
+
+.carta.ver-luz .fibra:not(.luz),
+.carta.ver-luz .puerto:not(.luz):not(.leido) {
+  opacity: 0.4;
+}
+
+.carta-herr .carta-luz[aria-pressed='true'] {
+  border-color: var(--senal-luz);
+  color: var(--senal-luz);
+}
+
 .luz-trafico { --luz-c: var(--senal-trafico); }
 .luz-luz { --luz-c: var(--senal-luz); }
 .luz-caida { --luz-c: var(--senal-caida); }

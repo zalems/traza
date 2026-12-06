@@ -1369,6 +1369,41 @@ export function setupFicha({ root, red, acciones }) {
       `¿Borrar ${props.nombre}?${uniones.size ? ` Se quitan también sus ${plural(uniones.size, 'unión', 'uniones')} en las cartas de empalme.` : ''}`,
       () => acciones.borrarCable(feature),
     );
+    // Volver a unir con otro cable que termina donde termina este (lo contrario de cortar).
+    const soloLectura = acciones.soloLectura?.();
+    const candidatos = soloLectura ? [] : F.cablesParaUnir(red.state, feature.id);
+    const confirmarUnion = h('div.ficha-confirmar', { hidden: true });
+    const unir = candidatos.length
+      ? h('div.ficha-lista.cable-unir', {},
+        h('p.ficha-sub', { text: 'Unir con el cable que sigue' }),
+        h('ul', {}, ...candidatos.map((c) => h('li', {}, boton(
+          `${c.cable.properties.nombre || 'Cable'} · en ${F.nombreElemento(red.state, c.elemento)}`,
+          () => {
+            const p = F.previaUnion(red.state, feature.id, c.cable.id, c.elemento);
+            const partes = [
+              `¿Unir ${props.nombre || 'este cable'} y ${c.cable.properties.nombre || 'el otro'} en uno solo?`,
+              p.directas ? `Se quitan ${p.directas === 1 ? 'el empalme' : `los ${p.directas} empalmes`} de fibra con fibra entre los dos en ${F.nombreElemento(red.state, c.elemento)}: esas fibras pasan de largo.` : null,
+              p.sueltas ? `${plural(p.sueltas, 'fibra que estaba suelta', 'fibras que estaban sueltas')} de los dos lados van a quedar pasando de largo.` : null,
+              p.otras ? `${plural(p.otras, 'unión', 'uniones')} con otros cables o equipos en ${F.nombreElemento(red.state, c.elemento)} quedan como están.` : null,
+              'Si ahí estaba la botella que puso el corte y queda vacía, se quita.',
+            ];
+            confirmarUnion.replaceChildren(
+              h('p', { text: partes.filter(Boolean).join(' ') }),
+              botones(
+                boton('Sí, unirlos', async (ev) => {
+                  for (const b of confirmarUnion.querySelectorAll('button')) b.disabled = true;
+                  ev.currentTarget.textContent = 'Uniendo…';
+                  await acciones.unirCables(feature, c.cable);
+                  if (confirmarUnion.isConnected) for (const b of confirmarUnion.querySelectorAll('button')) b.disabled = false;
+                }, { class: 'primario' }),
+                boton('No', () => { confirmarUnion.hidden = true; }),
+              ),
+            );
+            confirmarUnion.hidden = false;
+            confirmarUnion.scrollIntoView({ block: 'nearest' });
+          },
+          { class: 'enlace', title: 'Hacer un solo cable con los dos' },
+        ))))) : null;
     abrir('cable', [
       detalle,
       bloqueFibras(feature),
@@ -1377,10 +1412,14 @@ export function setupFicha({ root, red, acciones }) {
       botones(
         boton('Editar', () => formCable({ feature }), { class: 'primario' }),
         // El trazado se pega a los elementos de la red: con todas juntas no se edita.
-        acciones.soloLectura?.() ? null : boton('Trazado', () => acciones.editarTrazado(feature), { title: 'Mover, agregar o quitar puntos del cable' }),
+        soloLectura ? null : boton('Trazado', () => acciones.editarTrazado(feature), { title: 'Mover, agregar o quitar puntos del cable' }),
+        soloLectura ? null : boton('Cortar', () => acciones.cortarCable(feature),
+          { title: 'Partir el cable en dos para cambiar el trazado de un pedazo: las fibras quedan empalmadas en el corte' }),
         boton('Borrar', () => { confirmar.hidden = false; confirmar.scrollIntoView({ block: 'nearest' }); }),
       ),
       confirmar,
+      unir,
+      confirmarUnion,
     ], { titulo: props.nombre || 'Cable', chip: `${def.label} · ${props.fibras} F`, id: `c${feature.id}` });
     actual = { feature };
   }

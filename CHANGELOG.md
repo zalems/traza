@@ -1,5 +1,38 @@
 # Cambios
 
+## 0.16.0 · 06/12/2026
+
+Cortar un cable para cambiar el trazado de un pedazo sin tocar el resto, volver
+a unirlo, y la luz animada en la carta y en el mapa. Cambian la API y el visor;
+la base no cambia.
+
+- **Cortar un cable.** En la ficha de un cable, "Cortar" y un toque sobre el
+  cable donde va el corte. Si ahí hay una caja, NAP, botella o nodo, se corta
+  en ella; si es un poste o un punto suelto, se agrega una botella (en el
+  poste, colgada de él). El primer pedazo sigue siendo el mismo cable y el
+  segundo es uno nuevo con las mismas fibras ("T1 (2)"); las fibras que
+  pasaban de largo quedan empalmadas en el corte, y las uniones de más
+  adelante y la disposición de las cartas pasan al cable nuevo: la luz, la
+  señal y la traza siguen igual. Después cada pedazo se edita por separado
+  (trazado, tipo, notas). La reserva del cable queda en el primer pedazo.
+- **Unir dos cables.** La ficha de un cable ofrece unirlo con los que terminan
+  donde termina él (mismas fibras, fibras por tubo y colores). Antes de unir
+  dice cuántos empalmes de fibra con fibra se quitan (esas fibras pasan de
+  largo), cuántas fibras sueltas van a quedar pasando y qué uniones quedan.
+  Si uno estaba dibujado al revés, se da vuelta. Si ahí estaba la botella
+  que puso un corte y queda vacía, se quita.
+- **La luz animada en la carta.** El botón "Luz" de la carta (se recuerda en
+  el navegador): los pelos que llevan la potencia de una placa de OLT (la que
+  emite el puerto leído o la cargada en la placa) corren en el sentido de la
+  luz y cada unión dice sus dBm; lo demás queda atenuado.
+- **Y en el mapa.** Con la señal prendida, los cables con la potencia de una
+  placa se mueven (antes solo los que tenían tráfico) y de cerca dicen con
+  cuánto llegan y cuántos pelos llevan.
+- **API.** `POST /api/cables/ID/cortar` y `POST /api/cables/unir`.
+- Probado: 84 pruebas de Python (cortar en una botella, en un poste y en un punto
+  suelto; unir, también uno dado vuelta; lo que no se deja), y en Chromium
+  `corte.mjs` (escritorio, teléfono y claro) y las 19 corridas de antes.
+
 ## 0.15.0 · 05/12/2026 · commit 86a3790
 
 Lo que el mapa de SmartOLT tiene y traza no tenía: la traza de una caja al
