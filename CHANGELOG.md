@@ -1,6 +1,6 @@
 # Cambios
 
-## 0.16.0 · 06/12/2026
+## 0.16.0 · 06/12/2026 · commit 99143a1
 
 Cortar un cable para cambiar el trazado de un pedazo sin tocar el resto, volver
 a unirlo, y la luz animada en la carta y en el mapa. Cambian la API y el visor;
