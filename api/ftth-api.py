@@ -3937,7 +3937,13 @@ def leer_huawei(eq: dict, previa: dict = None, completa: bool = True, con_onts: 
                     if marco == "0" and slot.isdigit() and int(slot) in placas and isinstance(v, int):
                         placas[int(slot)]["estado"] = ESTADOS_SLOT.get(v, "otro")
             except IntegracionError as err:
+                placas = {}
                 notas.append(f"no entregó sus placas ({err})")
+            if not placas and previa and previa.get("placas"):
+                # Una tabla que no llega no borra el chasis: quedan las placas de la lectura anterior.
+                placas = previa["placas"]
+                notas.append("se muestran las placas de la lectura anterior"
+                             + (f" ({previa['placas_de'][:16].replace('T', ' ')})" if previa.get("placas_de") else ""))
             try:
                 # hwSlotWorkMode (1 principal, 2 de reserva; 255 no corresponde) y hwSlotTemperature (°C).
                 for col, campo in ((6, "modo"), (13, "temperatura")):
@@ -3958,6 +3964,8 @@ def leer_huawei(eq: dict, previa: dict = None, completa: bool = True, con_onts: 
                             optica.setdefault(int(indice), {})[campo] = round(v * escala, 2)
             except IntegracionError as err:
                 notas.append(f"no entregó la óptica de sus puertos PON ({err})")
+                if not optica and previa and previa.get("optica"):
+                    optica = previa["optica"]
             # Si la OLT no nombra sus puertos como se espera ('GPON 0/1/0'), los PON salen igual
             # de su número de interfaz (los que tienen óptica son los puertos PON).
             for ifindex in optica:
@@ -4590,14 +4598,57 @@ class Integraciones:
             self.olvidar(("panel", r))
         return len(tareas)
 
+    # Las placas de cada OLT de la última lectura que las trajo, guardadas en disco: si la API se
+    # reinicia y la OLT no entrega la tabla de sus placas en la primera lectura, el chasis se
+    # sigue viendo dibujado (con la aclaración).
+    def _ruta_placas(self) -> str:
+        return os.path.join(os.path.dirname(os.path.abspath(self.ruta)), "olt-placas.json")
+
+    def _placas_guardadas(self) -> dict:
+        try:
+            with open(self._ruta_placas(), encoding="utf-8") as fh:
+                datos = json.load(fh)
+            return datos if isinstance(datos, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _guardar_placas(self, eq: dict, lectura: dict):
+        placas = lectura.get("placas") or {}
+        if not placas:
+            return
+        clave = f"{eq['id']}@{eq['host']}"
+        datos = self._placas_guardadas()
+        nuevo = {"cuando": lectura["cuando"], "placas": {str(k): v for k, v in placas.items()}}
+        if datos.get(clave, {}).get("placas") == nuevo["placas"]:
+            return
+        datos[clave] = nuevo
+        ruta = self._ruta_placas()
+        try:
+            tmp = f"{ruta}.tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(datos, fh, ensure_ascii=False)
+            os.replace(tmp, ruta)
+        except OSError as err:
+            log.warning("no se pudieron guardar las placas de %s: %s", eq["nombre"], err)
+
     def _leer_directa(self, eq: dict, e: dict, vinculado: bool):
         previa = e["lectura"]
+        if previa is None:
+            guardadas = self._placas_guardadas().get(f"{eq['id']}@{eq['host']}")
+            if guardadas and guardadas.get("placas"):
+                # (la lectura anterior a reiniciar la API: solo sus placas, para no perder el chasis)
+                previa = {"placas": {int(k): v for k, v in guardadas["placas"].items() if str(k).isdigit()},
+                          "placas_de": guardadas.get("cuando"), "solo_placas": True, "puertos": {}, "onts": {}}
         completa = (previa is None or previa.get("mono_completa") is None
                     or time.monotonic() - previa["mono_completa"] >= OPTICA_S - 5)
         lectura, error = None, None
         try:
             # De una OLT que también está en el panel se leen solo las placas y los puertos: sus ONT las da el panel.
+            if previa is not None and previa.get("solo_placas"):
+                completa = True
             lectura = leer_huawei(eq, previa, completa, con_onts=not vinculado)
+            if lectura.get("placas") and not any("lectura anterior" in n for n in lectura["notas"]):
+                self._guardar_placas(eq, lectura)
         except IntegracionError as err:
             error = str(err)
         except Exception:  # noqa: BLE001 - una lectura rara no tiene que voltear al lector

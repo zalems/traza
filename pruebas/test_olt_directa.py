@@ -615,7 +615,11 @@ class OltDirectaTest(unittest.TestCase):
         self.assertEqual(dict(snmp["datos"])["Chasis"], "dice ser una MA5680T, pero sin sus placas de control y de energía "
                                                         "no se sabe si es la de 21 o la de 19 pulgadas: elegí el modelo")
         self.assertIsNone(data["detectado"]["modelo"])
-        # (con otra zona horaria la lectura empieza de nuevo, completa)
+        # (con otra zona horaria la lectura empieza de nuevo, completa; sin las placas guardadas de antes,
+        # como una OLT que nunca las entregó)
+        guardadas = os.path.join(os.path.dirname(self.config), "olt-placas.json")
+        if os.path.exists(guardadas):
+            os.remove(guardadas)
         self.ok("PUT", f"/api/olt/equipos/{eq_id}", {"red": red, "equipo": self.equipo(olt, consola="", nombre="OLT Carcarañá",
                                                                                     comunidad="", utc=-240)})
         self.leer(red)
@@ -627,6 +631,43 @@ class OltDirectaTest(unittest.TestCase):
                                                                                     comunidad="", utc=-240, modelo="MA5680T-IEC")})
         (equipo,) = self.ok("GET", f"/api/olt?red={red}")["equipos"]
         self.assertEqual((equipo["chasis"], equipo["chasis_nombre"]), ("T19", "MA5680T de 19 pulgadas (IEC)"))
+
+    def test_las_placas_no_se_pierden(self):
+        """Si en una lectura completa la OLT no entrega la tabla de sus placas (se cortó, no
+        contestó a tiempo), el chasis no se pierde: quedan las de la lectura anterior. Y si la
+        API se reinicia, las de la última lectura buena, guardadas en disco."""
+        olt = OltFalsa(api, community=COMUNIDAD, placas=chasis_ma5680t_iec())
+        self.addCleanup(olt.cerrar)
+        red = self.red("Placas que no se pierden")
+        eq_id = self.cargar(red, olt, consola="")
+        self.leer(red)
+        (equipo,) = self.ok("GET", f"/api/olt?red={red}")["equipos"]
+        antes = [(p["slot"], p["nombre"]) for p in equipo["placas"] if p["nombre"]]
+        self.assertTrue(antes)
+        self.assertEqual(equipo["chasis"], "T19")
+        guardadas = os.path.join(os.path.dirname(self.config), "olt-placas.json")
+        with open(guardadas, encoding="utf-8") as fh:
+            self.assertIn(f"{eq_id}@127.0.0.1", json.load(fh))
+        # La tabla de placas no llega en la lectura completa siguiente: quedan las de antes.
+        olt.sin_placas = True
+        integ = api.Handler.integraciones
+        for e in integ._lecturas.values():
+            if e["lectura"]:
+                e["lectura"]["mono_completa"] = None
+        self.leer(red)
+        (equipo,) = self.ok("GET", f"/api/olt?red={red}")["equipos"]
+        self.assertEqual([(p["slot"], p["nombre"]) for p in equipo["placas"] if p["nombre"]], antes)
+        self.assertEqual(equipo["chasis"], "T19")
+        # La API se reinicia (lo leído en memoria se pierde) y la OLT sigue sin entregarlas: salen del disco.
+        api.Handler.integraciones = api.Integraciones(self.config)
+        self.addCleanup(setattr, api.Handler, "integraciones", integ)
+        self.leer(red)
+        todo = self.ok("GET", f"/api/olt?red={red}")
+        (equipo,) = todo["equipos"]
+        self.assertEqual([(p["slot"], p["nombre"]) for p in equipo["placas"] if p["nombre"]], antes)
+        self.assertEqual(equipo["chasis"], "T19")
+        self.assertIn("se muestran las placas de la lectura anterior", json.dumps(todo, ensure_ascii=False))
+        olt.sin_placas = False
 
     def test_trafico_de_los_puertos_pon(self):
         """El tráfico de cada puerto PON: de los contadores estándar (MA5800) o, si esos no se mueven,

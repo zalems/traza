@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.16.1 · 06/12/2026
+
+- **El chasis de la OLT no se pierde.** Al instalar 0.16.0 la API se reinició
+  y, en su primera lectura completa, la OLT de Carcarañá no contestó a tiempo
+  la tabla de sus placas: el tablero mostró los slots sin nombre y sin el
+  dibujo del chasis hasta la próxima lectura completa buena. Ahora, si una
+  lectura completa no trae las placas, quedan las de la lectura anterior; y
+  las de la última lectura buena se guardan en `data/olt-placas.json`, así que
+  después de reiniciar la API el chasis se sigue viendo (con el aviso «se
+  muestran las placas de la lectura anterior»). Lo mismo con la óptica de los
+  puertos PON. Cambia solo la API.
+
 ## 0.16.0 · 06/12/2026 · commit 99143a1
 
 Cortar un cable para cambiar el trazado de un pedazo sin tocar el resto, volver
