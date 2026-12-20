@@ -70,6 +70,11 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   GET    /api/olt/historia?red=ID[&horas=24|168|720][&olt=NOMBRE&pon=0/1/3]   lo que traza anotó cada 5
                                        minutos (olt.db): ONT y en línea, potencia promedio y peor, de toda
                                        la red o de un puerto PON
+  GET    /api/olt/caidas?red=ID[&horas=24|168|720]   las caídas (OLT leídas directo): las de ahora con su
+                                       cliente y motivo, grupos por PON, bitácora y reincidentes
+  GET    /api/olt/caidas.csv?red=ID[&horas=…]   la bitácora para Excel
+  GET    /api/olt/cambios?red=ID[&desde=CURSOR]   para el bot: los cortes que abrieron y cerraron
+                                       después del cursor, con el cursor nuevo (sin cursor: solo el cursor)
   POST   /api/integracion/nap/medir    {elemento}: potencia en vivo de las ONTs de la NAP, por Wispro
   POST   /api/integracion/cliente/medir  {elemento}
   POST   /api/integracion/nap/importar {elemento, contratos}: agrega al mapa los clientes que faltan
@@ -4488,6 +4493,7 @@ class Integraciones:
         self._escritura = threading.Lock()  # un cambio de integraciones.json por vez
         self._probando = threading.Lock()  # y una prueba de conexión por vez
         self.despertar = threading.Event()  # para que el lector de las OLT no espere a su turno
+        self.tras_lectura = None  # (eq, lectura) -> None: lo llama cada lectura directa buena (el detector de cortes)
 
     # --- configuración (se relee sola cuando cambia el archivo)
     def config(self) -> dict:
@@ -4658,6 +4664,11 @@ class Integraciones:
             if lectura is not None:
                 e["lectura"] = lectura
             e["error"], e["leyendo"] = error, False
+        if lectura is not None and self.tras_lectura is not None:
+            try:
+                self.tras_lectura(eq, lectura)
+            except Exception:  # noqa: BLE001 - anotar los cortes no tiene que voltear al lector
+                log.exception("anotando los cortes de la OLT %s", eq["nombre"])
 
     def lectura_de(self, red_id: int, eq_id: str) -> dict:
         """{lectura, error} de una OLT que se lee directo (lectura None si todavía no hay o es muy vieja)."""
@@ -5279,6 +5290,7 @@ class Integraciones:
                 item = cruce.items.get(c.get("id")) or {}
                 o["contrato"] = item.get("numero")
                 o["titular"] = item.get("cliente") or None
+                o["direccion"] = item.get("direccion") or None
                 o["nap"] = texto_corto((dw.naps_por_id.get(c.get("nap_id")) or {}).get("name"), 80)
                 if c.get("nap_id") in cajas:
                     o["caja"] = cajas[c.get("nap_id")]
@@ -5838,6 +5850,10 @@ MUESTREO_S = 300  # cada cuánto se anota
 GUARDA_FINA_DIAS = 8  # las anotaciones de cada pocos minutos; después queda una por hora
 GUARDA_DIAS = 400  # y nada más viejo que esto
 HORAS_HISTORIA = (24, 168, 720)  # lo que se puede pedir: un día, una semana, un mes
+VUELTA_ENCENDIDA_S = 2 ** 32 // 100  # sysUpTime (centésimas, 32 bits) vuelve a 0 a los ~497 días
+TOLERANCIA_RELOJ_S = 120  # cuánto se le perdona al reloj de la OLT respecto del del servidor
+REINCIDE_24H, REINCIDE_7D = 3, 6  # cortes para ser reincidente
+LARGA_DIAS = 3  # una caída de más de 3 días ya no es «de ahora» (bajas sin desautorizar, apagadas)
 
 
 class HistoriaOlt:
@@ -5867,6 +5883,24 @@ class HistoriaOlt:
                  red INTEGER NOT NULL, olt TEXT NOT NULL, puerto TEXT NOT NULL, t INTEGER NOT NULL,
                  entra REAL, sale REAL, PRIMARY KEY (red, olt, puerto, t)) WITHOUT ROWID""",
             "CREATE INDEX IF NOT EXISTS eventos_red_sn ON eventos(red, sn, t)",
+            # Las caídas, corte por corte (0.17.0): la última foto de cada ONT de una OLT que se lee directo,
+            # cada corte con su inicio, su fin y su motivo, y la lista de lo que abrió y cerró (lo que lee el bot).
+            """CREATE TABLE IF NOT EXISTS cortes_foto (
+                 red INTEGER NOT NULL, sn TEXT NOT NULL, olt TEXT NOT NULL, eq TEXT NOT NULL, pon TEXT, ont_id INTEGER,
+                 en_linea INTEGER NOT NULL, caida_t INTEGER, t INTEGER NOT NULL, PRIMARY KEY (red, sn)) WITHOUT ROWID""",
+            """CREATE TABLE IF NOT EXISTS cortes (
+                 id INTEGER PRIMARY KEY, red INTEGER NOT NULL, olt TEXT NOT NULL, sn TEXT NOT NULL, pon TEXT,
+                 ont_id INTEGER, inicio INTEGER NOT NULL, fin INTEGER, causa TEXT, motivo TEXT NOT NULL,
+                 breve INTEGER NOT NULL DEFAULT 0, origen TEXT NOT NULL, aviso INTEGER NOT NULL, cierre TEXT)""",
+            "CREATE INDEX IF NOT EXISTS cortes_red_inicio ON cortes(red, inicio)",
+            "CREATE INDEX IF NOT EXISTS cortes_abiertos ON cortes(red, olt, sn) WHERE fin IS NULL",
+            """CREATE TABLE IF NOT EXISTS cortes_log (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, red INTEGER NOT NULL, corte_id INTEGER NOT NULL,
+                 tipo TEXT NOT NULL, t INTEGER NOT NULL)""",
+            "CREATE INDEX IF NOT EXISTS cortes_log_red ON cortes_log(red, id)",
+            """CREATE TABLE IF NOT EXISTS cortes_olt (
+                 red INTEGER NOT NULL, olt TEXT NOT NULL, encendida_s INTEGER, t INTEGER NOT NULL,
+                 PRIMARY KEY (red, olt)) WITHOUT ROWID""",
         ):
             c.execute(sentencia)
         self.close()
@@ -5947,6 +5981,148 @@ class HistoriaOlt:
                 c.execute("ROLLBACK")
                 raise
         return {"muestras": len(grupos), "eventos": len(eventos)}
+
+    # --- las caídas, corte por corte (0.17.0)
+    def registrar_cortes(self, red_id: int, olt: str, onts: list, t: int, encendida_s=None, olt_id: str = None) -> dict:
+        """Compara una lectura de las ONT de una OLT (como las da medidas_directas) con
+        la anterior y anota los cortes: cuándo empezó cada uno (la hora de caída de la
+        OLT si es creíble; si no, la de la lectura), cuándo terminó y por qué. Ve también
+        los cortes breves que empiezan y terminan entre dos lecturas (la OLT anotó una
+        caída nueva y la ONT sigue en línea). Si la OLT se reinició (su tiempo encendida
+        bajó), lo que cae en esa pasada va con origen 'olt' y sin aviso. Una lectura sin
+        ONT no toca nada. Cada OLT se distingue por su id de equipo (olt_id; sin él, por
+        el nombre): dos con el mismo nombre no se pisan. Devuelve cuántos cortes abrió y cerró."""
+        onts = [m for m in onts if m.get("sn")]
+        if not onts:
+            return {"abiertos": 0, "cerrados": 0}
+        t = int(t)
+        tol = TOLERANCIA_RELOJ_S
+        eq = str(olt_id) if olt_id else olt
+        abiertos_n = cerrados_n = 0
+        with self._candado:
+            c = self.conn()
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                previa = c.execute("SELECT encendida_s FROM cortes_olt WHERE red = ? AND olt = ?", (red_id, eq)).fetchone()
+                antes = previa["encendida_s"] if previa is not None else None
+                # (sysUpTime es de 32 bits en centésimas: a los ~497 días vuelve a 0 sin que la OLT se reinicie)
+                vuelta = antes is not None and antes > VUELTA_ENCENDIDA_S - 2 * 3600
+                reinicio = antes is not None and isinstance(encendida_s, int) and encendida_s < antes and not vuelta
+                c.execute("INSERT INTO cortes_olt (red, olt, encendida_s, t) VALUES (?, ?, ?, ?) ON CONFLICT (red, olt) "
+                          "DO UPDATE SET encendida_s = excluded.encendida_s, t = excluded.t",
+                          (red_id, eq, encendida_s if isinstance(encendida_s, int) else None, t))
+                # Las fotos y los cortes abiertos de toda la red: una ONT que pasa a otra OLT sigue siendo la misma.
+                fotos = {r["sn"]: r for r in c.execute("SELECT * FROM cortes_foto WHERE red = ?", (red_id,))}
+                abiertos = {r["sn"]: r["id"] for r in c.execute("SELECT id, sn FROM cortes WHERE red = ? AND fin IS NULL", (red_id,))}
+                origen, aviso = ("olt", 0) if reinicio else ("lectura", 1)
+
+                def abrir(m, inicio, causa, de=origen, av=aviso, breve=0, fin=None):
+                    nonlocal abiertos_n, cerrados_n
+                    cur = c.execute("INSERT INTO cortes (red, olt, sn, pon, ont_id, inicio, fin, causa, motivo, breve, origen, "
+                                    "aviso, cierre) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                    (red_id, olt, m["sn"], m.get("interfaz"), m.get("ont_id"), inicio, fin, causa,
+                                     tipo_causa(causa), breve, de, av, "volvio" if fin is not None else None))
+                    c.execute("INSERT INTO cortes_log (red, corte_id, tipo, t) VALUES (?, ?, 'abre', ?)", (red_id, cur.lastrowid, t))
+                    abiertos_n += 1
+                    if fin is not None:
+                        c.execute("INSERT INTO cortes_log (red, corte_id, tipo, t) VALUES (?, ?, 'cierra', ?)", (red_id, cur.lastrowid, t))
+                        cerrados_n += 1
+                    else:
+                        abiertos[m["sn"]] = cur.lastrowid
+
+                def cerrar(sn, fin, cierre="volvio"):
+                    nonlocal cerrados_n
+                    corte_id = abiertos.pop(sn, None)
+                    if corte_id is None:
+                        return
+                    c.execute("UPDATE cortes SET fin = MAX(inicio, ?), cierre = ? WHERE id = ?", (fin, cierre, corte_id))
+                    c.execute("INSERT INTO cortes_log (red, corte_id, tipo, t) VALUES (?, ?, 'cierra', ?)", (red_id, corte_id, t))
+                    cerrados_n += 1
+
+                for m in onts:
+                    sn = m["sn"]
+                    en = m.get("estado") == "online"
+                    caida = momento(m.get("ultima_caida"))
+                    caida = int(caida) if caida is not None and caida <= t + tol else None  # (una hora del futuro no se cree)
+                    causa = texto_corto(m.get("causa"), 60)
+                    p = fotos.pop(sn, None)
+                    # Una caída que la OLT anotó después de la lectura anterior (y que no es la misma de antes).
+                    nueva = caida is not None and (p is None or (caida != p["caida_t"] and caida > p["t"] - tol))
+                    if p is None:
+                        if not en:  # ya estaba caída cuando se la empezó a mirar
+                            abrir(m, caida if caida is not None else t, causa, de="inicial", av=0)
+                    elif p["en_linea"] and not en:
+                        abrir(m, caida if nueva else t, causa)
+                    elif not p["en_linea"] and en:
+                        cerrar(sn, t)
+                    elif en:
+                        if nueva:  # cayó y volvió entre las dos lecturas
+                            abrir(m, caida, causa, breve=1, fin=t)
+                    elif nueva or sn not in abiertos:  # sigue caída, pero volvió y cayó de nuevo entremedio
+                        inicio = caida if nueva else t
+                        cerrar(sn, inicio)
+                        abrir(m, inicio, causa)
+                    c.execute("INSERT INTO cortes_foto (red, sn, olt, eq, pon, ont_id, en_linea, caida_t, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                              "ON CONFLICT (red, sn) DO UPDATE SET olt = excluded.olt, eq = excluded.eq, pon = excluded.pon, "
+                              "ont_id = excluded.ont_id, en_linea = excluded.en_linea, caida_t = excluded.caida_t, t = excluded.t",
+                              (red_id, sn, olt, eq, m.get("interfaz"), m.get("ont_id"), 1 if en else 0, caida, t))
+                # Las que ya no están en esta OLT (desautorizadas): su corte se cierra y su foto se borra.
+                for sn in [sn for sn, f in fotos.items() if f["eq"] == eq]:
+                    cerrar(sn, t, "quitada")
+                    c.execute("DELETE FROM cortes_foto WHERE red = ? AND sn = ?", (red_id, sn))
+                c.execute("COMMIT")
+            except Exception:
+                c.execute("ROLLBACK")
+                raise
+        return {"abiertos": abiertos_n, "cerrados": cerrados_n}
+
+    @staticmethod
+    def corte_json(r) -> dict:
+        fin = r["fin"]
+        return {"id": r["id"], "sn": r["sn"], "olt": r["olt"], "interfaz": r["pon"], "ont_id": r["ont_id"],
+                "inicio": iso_de(r["inicio"]), "fin": iso_de(fin) if fin is not None else None,
+                "duracion_s": fin - r["inicio"] if fin is not None else None, "motivo": r["motivo"], "causa": r["causa"],
+                "breve": r["breve"], "origen": r["origen"], "aviso": r["aviso"], "cierre": r["cierre"]}
+
+    def cambios(self, red_id: int, desde=None, limite: int = 500) -> dict:
+        """Lo que abrió y cerró después del cursor `desde` (para el bot de técnicos).
+        Sin cursor: solo el cursor de ahora (no repasa la historia)."""
+        c = self.conn()
+        ultimo = c.execute("SELECT MAX(id) AS n FROM cortes_log").fetchone()["n"] or 0
+        if desde is None:
+            return {"cursor": ultimo, "cambios": []}
+        if int(desde) > ultimo:  # la base se rehízo: el cursor del bot ya no vale
+            return {"cursor": ultimo, "cambios": [], "reiniciar": True}
+        filas = c.execute("SELECT l.id AS cambio, l.tipo, l.t, k.* FROM cortes_log l JOIN cortes k ON k.id = l.corte_id "
+                          "WHERE l.red = ? AND l.id > ? ORDER BY l.id LIMIT ?", (red_id, int(desde), limite)).fetchall()
+        cursor = filas[-1]["cambio"] if filas else int(desde)
+        return {"cursor": cursor, "cambios": [{"cambio": f["cambio"], "tipo": f["tipo"], "t": iso_de(f["t"]), **self.corte_json(f)}
+                                              for f in filas]}
+
+    def abiertos(self, red_id: int) -> list:
+        return [self.corte_json(r) for r in self.conn().execute(
+            "SELECT * FROM cortes WHERE red = ? AND fin IS NULL ORDER BY inicio DESC, id DESC", (red_id,))]
+
+    def bitacora(self, red_id: int, horas: int, sn: str = None) -> list:
+        """Los cortes que empezaron en las últimas horas o siguen abiertos, lo último primero."""
+        desde = int(time.time()) - horas * 3600
+        filtro, args = ("AND sn = ?", (sn,)) if sn else ("", ())
+        return [self.corte_json(r) for r in self.conn().execute(
+            f"SELECT * FROM cortes WHERE red = ? AND (inicio >= ? OR fin IS NULL OR fin >= ?) {filtro} "
+            "ORDER BY inicio DESC, id DESC LIMIT 5000", (red_id, desde, desde) + args)]
+
+    def reincidentes(self, red_id: int, ahora: float = None) -> list:
+        """Las ONT que se cortaron 3 o más veces en 24 h, o 6 o más en 7 días (sin contar los reinicios de la OLT)."""
+        ahora = int(time.time() if ahora is None else ahora)
+        filas = self.conn().execute(
+            "SELECT sn, olt, pon, ont_id, SUM(inicio >= :d) AS c24, COUNT(*) AS c7, SUM(motivo = 'energia') AS energia, "
+            "SUM(motivo = 'fibra') AS fibra, SUM(motivo = 'otra') AS otra, MAX(inicio) AS ultimo, "
+            "SUM(fin IS NULL) AS abierto FROM cortes WHERE red = :r AND inicio >= :s AND origen != 'olt' "
+            "GROUP BY sn HAVING c24 >= :n24 OR c7 >= :n7 ORDER BY c24 DESC, c7 DESC, ultimo DESC",
+            {"r": red_id, "d": ahora - 86400, "s": ahora - 7 * 86400, "n24": REINCIDE_24H, "n7": REINCIDE_7D}).fetchall()
+        return [{"sn": f["sn"], "olt": f["olt"], "interfaz": f["pon"], "ont_id": f["ont_id"], "cortes_24h": f["c24"],
+                 "cortes_7d": f["c7"], "energia": f["energia"], "fibra": f["fibra"], "otra": f["otra"],
+                 "ultimo": iso_de(f["ultimo"]), "en_linea": not f["abierto"]} for f in filas]
 
     def serie(self, red_id: int, horas: int, olt: str = "", pon: str = "") -> dict:
         """Las anotaciones de un puerto PON (o de toda la red, sin olt ni pon) de las
@@ -6071,6 +6247,8 @@ class HistoriaOlt:
                     "AND m.t >= muestras.t / 3600 * 3600 AND m.t < muestras.t / 3600 * 3600 + 3600)",
                     {"f": fino, "d": desde}).rowcount
                 n += c.execute("DELETE FROM eventos WHERE t < ?", (viejo,)).rowcount
+                n += c.execute("DELETE FROM cortes WHERE fin IS NOT NULL AND fin < ?", (viejo,)).rowcount
+                n += c.execute("DELETE FROM cortes_log WHERE t < ?", (viejo,)).rowcount
                 # El tráfico, igual que las muestras: una anotación por hora. La potencia de cada ONT, una cada seis.
                 n += c.execute("DELETE FROM trafico WHERE t < ?", (viejo,)).rowcount
                 n += c.execute(
@@ -6085,6 +6263,98 @@ class HistoriaOlt:
                 c.execute("ROLLBACK")
                 raise
         return n
+
+
+def registrador_de_cortes(historia):
+    """Lo que se engancha en Integraciones.tras_lectura: cada lectura directa con sus
+    ONT pasa por el detector de cortes de la historia."""
+    def registrar(eq, lectura):
+        if not lectura.get("con_onts") or not lectura.get("onts"):
+            return
+        historia.registrar_cortes(eq["red"], eq["nombre"], medidas_directas(lectura, eq["nombre"]), int(time.time()),
+                                  (lectura.get("sistema") or {}).get("encendida_s"), olt_id=eq["id"])
+    return registrar
+
+
+def datos_de_cliente(o: dict) -> dict:
+    """De una ONT del tablero (/api/olt), lo que va con cada corte: a quién llamar y dónde."""
+    if not o:
+        return {"nombre": None, "contrato": None, "titular": None, "direccion": None, "nap": None, "caja": None,
+                "cliente": None, "descripcion": None}
+    return {"nombre": o.get("titular") or o.get("descripcion") or o.get("sn"), "contrato": o.get("contrato"),
+            "titular": o.get("titular"), "direccion": o.get("direccion"), "nap": o.get("nap"), "caja": o.get("caja"),
+            "cliente": o.get("cliente"), "descripcion": o.get("descripcion")}
+
+
+def caidas_json(tablero: dict, historia, red_id: int, horas: int) -> dict:
+    """Las caídas de una red (/api/olt/caidas): las de ahora con su cliente, juntadas
+    por puerto PON cuando caen varias, la bitácora de las últimas horas y los reincidentes."""
+    por_sn = {o["sn"]: o for o in tablero.get("onts") or [] if o.get("sn")}
+    ahora_t = time.time()
+    bitacora = historia.bitacora(red_id, horas)
+    en_24h = Counter(c["sn"] for c in historia.bitacora(red_id, 24) if c["origen"] != "olt")
+    ahora = []
+    for c in historia.abiertos(red_id):
+        o = por_sn.get(c["sn"]) or {}
+        cliente = datos_de_cliente(o)
+        cliente["nombre"] = cliente["nombre"] or c["sn"]
+        ahora.append({**c, **cliente, "larga": (ahora_t - momento(c["inicio"])) > LARGA_DIAS * 86400,
+                      "rx": o.get("rx"), "distancia": o.get("distancia"), "cortes_24h": en_24h[c["sn"]]})
+    cortas = [c for c in ahora if not c["larga"]]
+    motivos = Counter(c["motivo"] for c in cortas)
+    grupos = []
+    por_pon = {}
+    for c in cortas:
+        por_pon.setdefault((c["olt"], c["interfaz"]), []).append(c)
+    for (olt, interfaz), lista in por_pon.items():
+        if len(lista) >= 2:
+            grupos.append({"tipo": "pon", "olt": olt, "interfaz": interfaz, "cantidad": len(lista),
+                           "motivo": Counter(c["motivo"] for c in lista).most_common(1)[0][0],
+                           "desde": min(c["inicio"] for c in lista), "sns": [c["sn"] for c in lista]})
+    grupos.sort(key=lambda g: (-g["cantidad"], g["desde"]))
+    for c in bitacora:
+        c.update(datos_de_cliente(por_sn.get(c["sn"])))
+        c["nombre"] = c["nombre"] or c["sn"]
+    reincidentes = historia.reincidentes(red_id)
+    for r in reincidentes:
+        r.update(datos_de_cliente(por_sn.get(r["sn"])))
+        r["nombre"] = r["nombre"] or r["sn"]
+    return {"leido": tablero.get("leido"), "errores": tablero.get("errores", []),
+            "cuentas": {"ahora": len(cortas), "energia": motivos["energia"], "fibra": motivos["fibra"],
+                        "otra": motivos["otra"], "largas": len(ahora) - len(cortas), "reincidentes": len(reincidentes)},
+            "ahora": ahora, "grupos": grupos, "bitacora": {"horas": horas, "cortes": bitacora}, "reincidentes": reincidentes}
+
+
+COLUMNAS_CSV = ("inicio", "fin", "duracion_min", "motivo", "causa", "breve", "origen", "olt", "puerto", "ont", "serie",
+                "nombre", "contrato", "direccion", "nap")
+
+
+def caidas_csv(cortes: list) -> bytes:
+    """La bitácora para Excel: UTF-8 con BOM, separada por punto y coma, con la hora de Argentina."""
+    def hora(iso):
+        t = momento(iso)
+        return "" if t is None else (datetime.fromtimestamp(t, timezone.utc) + timedelta(minutes=UTC_OLT)).strftime("%Y-%m-%d %H:%M:%S")
+
+    def celda(v):
+        v = "" if v is None else str(v)
+        if v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            v = "'" + v  # que Excel no lo tome como fórmula
+        return '"' + v.replace('"', '""') + '"' if any(ch in v for ch in ';"\n\r') else v
+
+    filas = [";".join(COLUMNAS_CSV)]
+    for c in cortes:
+        dur = "" if c["duracion_s"] is None else str(round(c["duracion_s"] / 60, 1)).replace(".", ",")
+        filas.append(";".join(celda(v) for v in (hora(c["inicio"]), hora(c["fin"]), dur, c["motivo"], c["causa"],
+                                                  "sí" if c["breve"] else "", c["origen"], c["olt"], c["interfaz"], c["ont_id"],
+                                                  c["sn"], c["nombre"], c["contrato"], c["direccion"], c["nap"])))
+    return ("\ufeff" + "\r\n".join(filas) + "\r\n").encode("utf-8")
+
+
+class Archivo:
+    """Una respuesta que no es JSON (el CSV de la bitácora)."""
+
+    def __init__(self, contenido: bytes, tipo: str, nombre: str):
+        self.contenido, self.tipo, self.nombre = contenido, tipo, nombre
 
 
 def anotar_olts(integ, store, historia) -> int:
@@ -6208,9 +6478,14 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def send_json(self, status: int, payload):
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8", "replace")
+        if isinstance(payload, Archivo):
+            body, tipo = payload.contenido, payload.tipo
+        else:
+            body, tipo = json.dumps(payload, ensure_ascii=False).encode("utf-8", "replace"), "application/json; charset=utf-8"
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", tipo)
+        if isinstance(payload, Archivo):
+            self.send_header("Content-Disposition", f'attachment; filename="{payload.nombre}"')
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -6438,7 +6713,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if path.startswith("/api/integracion"):
             return self.route_integracion(method, path, q, user)
-        if path in ("/api/olt", "/api/olt/ont", "/api/olt/historia", "/api/olt/trafico") and method == "GET":
+        if path in ("/api/olt", "/api/olt/ont", "/api/olt/historia", "/api/olt/trafico", "/api/olt/caidas",
+                    "/api/olt/caidas.csv", "/api/olt/cambios") and method == "GET":
             return self.route_olt(path, q)
         if path.startswith("/api/olt/equipos"):
             return self.route_equipos(method, path, q, user)
@@ -6467,6 +6743,8 @@ class Handler(BaseHTTPRequestHandler):
             return HTTPStatus.OK, integ.olt_ont(red_id, ont, horas, q("refrescar") == "1")
         if self.historia is None:
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "El historial de la OLT no está disponible en este servidor.")
+        if path in ("/api/olt/caidas", "/api/olt/caidas.csv", "/api/olt/cambios"):
+            return self.route_caidas(path, q, red_id, horas)
         if path == "/api/olt/trafico":
             puerto = q("puerto")[:24]
             if not re.fullmatch(r"(pon|eth):\d{1,2}/\d{1,2}/\d{1,3}", puerto):
@@ -6476,6 +6754,28 @@ class Handler(BaseHTTPRequestHandler):
         if pon and not re.fullmatch(r"[0-9?]{1,4}(/[0-9]{1,4}){0,3}", pon):
             raise ApiError(HTTPStatus.BAD_REQUEST, "Puerto PON inválido.")
         return HTTPStatus.OK, self.historia.serie(red_id, horas, olt if pon else "", pon)
+
+    def route_caidas(self, path, q, red_id: int, horas: int):
+        """Las caídas de una red: el tablero, el CSV de la bitácora y lo que lee el bot."""
+        integ = self.integraciones
+        if path == "/api/olt/cambios":
+            desde = q("desde", None)
+            if desde is not None and not (desde.isascii() and desde.isdigit() and len(desde) < 16):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Cursor inválido.")
+            r = self.historia.cambios(red_id, int(desde) if desde is not None else None)
+            if r["cambios"]:
+                tablero = integ.olt(self.store, red_id, None, False, False)
+                por_sn = {o["sn"]: o for o in tablero.get("onts") or [] if o.get("sn")}
+                for c in r["cambios"]:
+                    c.update(datos_de_cliente(por_sn.get(c["sn"])))
+                    c["nombre"] = c["nombre"] or c["sn"]
+            return HTTPStatus.OK, r
+        horas = horas if q("horas", None) is not None else 24
+        datos = caidas_json(integ.olt(self.store, red_id, None, False, False), self.historia, red_id, horas)
+        if path == "/api/olt/caidas.csv":
+            return HTTPStatus.OK, Archivo(caidas_csv(datos["bitacora"]["cortes"]), "text/csv; charset=utf-8",
+                                          f"caidas-red{red_id}-{horas}h.csv")
+        return HTTPStatus.OK, datos
 
     def route_equipos(self, method, path, q, user):
         """Las OLT cargadas en una red: agregar, cambiar, quitar y probar la
@@ -6606,6 +6906,8 @@ def serve(db_path: str, host: str, port: int, secret_path: str = "", integracion
         Handler.historia = HistoriaOlt(os.path.join(os.path.dirname(os.path.abspath(db_path)), "olt.db"))
     except (sqlite3.Error, OSError) as err:  # sin historial se sigue atendiendo
         log.warning("sin historial de la OLT (olt.db): %s", err)
+    if Handler.historia is not None:
+        Handler.integraciones.tras_lectura = registrador_de_cortes(Handler.historia)
     parar = threading.Event()
     threading.Thread(target=lector_olts, args=(Handler.integraciones, Handler.store, parar),
                      name="lector-olt", daemon=True).start()

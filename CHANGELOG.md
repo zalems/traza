@@ -1,5 +1,40 @@
 # Cambios
 
+## 0.17.0 · 20/12/2026
+
+Las caídas de ONT corte por corte, para darles seguimiento y para que el bot de
+técnicos avise por WhatsApp. Cambian la API y el visor; `olt.db` suma cuatro
+tablas (se crean solas). Vale para las OLT que traza lee por su cuenta
+(Carcarañá); las redes que se leen del panel muestran lo caído en «ONT».
+
+- **Detector de cortes en cada lectura (cada minuto).** Cada lectura de la OLT
+  se compara con la anterior: un corte abre cuando una ONT cae (con la hora
+  que dice la OLT, si es creíble), cierra cuando vuelve y guarda su motivo
+  (sin energía, sin luz, sin causa). Ve también los **cortes breves** que
+  empiezan y terminan entre dos lecturas (la OLT anotó una caída nueva y la
+  ONT sigue en línea). Si la OLT se reinicia, lo que cae en esa pasada queda
+  marcado «reinicio de la OLT» y no se avisa. A la OLT no se le pide nada
+  nuevo: las mismas columnas de siempre.
+- **Pestaña «Caídas»**, segunda del tablero, con la cuenta de las caídas de
+  ahora. Tres vistas: **Ahora** (lo que cayó junto en un mismo PON arriba; cada
+  caída con su motivo y color, cuánto lleva, cliente, contrato, dirección,
+  PON:ONT y NAP; filtro por motivo, buscador, orden; lo nuevo se resalta;
+  «Copiar la lista» para el grupo de técnicos; se actualiza sola cada 30 s),
+  **Bitácora** (24 h, 7 o 30 días, con inicio, fin y duración; «Copiar» y
+  «Bajar CSV» para Excel) y **Reincidentes** (3 o más cortes en un día, o 6
+  en una semana). Tocar una caída abre su ONT con la historia.
+- **API para el bot:** `GET /api/olt/cambios?red=N&desde=CURSOR` devuelve lo
+  que abrió y cerró después del cursor, con cliente y dirección; también
+  `/api/olt/caidas` y `/api/olt/caidas.csv`.
+- Probado: 103 pruebas de Python (18 nuevas en `test_caidas.py`: las reglas del
+  detector, reinicio, ONT quitada o que pasa a otra OLT, dos OLT con el mismo
+  nombre, el contador de encendida que da la vuelta, poda, y contra la OLT de
+  mentira: caer, volver, corte breve, permisos, CSV, cursor) y 6 de Node (`caidas.test.mjs`
+  nueva), escritas antes del código. En Chromium, escritorio y teléfono, la
+  pestaña con datos de mentira (36 comprobaciones). Una revisión aparte encontró
+  4 defectos (dos en el detector, dos en el visor): corregidos, cada uno con su
+  prueba antes. Falta ver la lectura de la OLT real.
+
 ## 0.16.2 · 20/12/2026
 
 - **Las caídas, separadas por causa, a un clic.** En el resumen de la OLT,
