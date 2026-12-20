@@ -107,7 +107,9 @@ Uso:
 """
 
 import argparse
+import contextlib
 import errno
+import fcntl
 import getpass
 import hashlib
 import hmac
@@ -1005,10 +1007,18 @@ class Store:
             self.rollback()
             raise
 
+    def contratos_borrados(self, red_id: int) -> set:
+        """Contratos de Wispro de los clientes que alguien borró del mapa: la sincronización
+        no los vuelve a agregar."""
+        return {str(r[0]).lower() for r in self.conn().execute(
+            "SELECT json_extract(datos, '$.wispro_contrato') FROM elementos WHERE red_id = ? AND tipo = 'cliente' "
+            "AND borrado IS NOT NULL AND modificado_por != ? AND json_extract(datos, '$.wispro_contrato') IS NOT NULL",
+            (red_id, USUARIO_SINC))}
+
     def naps_red(self, red_id: int):
         """Las cajas NAP de una red, para saber cuáles de Wispro ya están en el mapa."""
         return self.conn().execute(
-            "SELECT id, nombre, lon, lat, datos FROM elementos WHERE red_id = ? AND tipo = 'nap' AND borrado IS NULL",
+            "SELECT id, nombre, estado, lon, lat, datos FROM elementos WHERE red_id = ? AND tipo = 'nap' AND borrado IS NULL",
             (red_id,),
         ).fetchall()
 
@@ -1088,6 +1098,8 @@ class Store:
                           if "carta" in fields else row["carta"]),
                 "notas": fields.get("notas", row["notas"]),
             }
+            if row["tipo"] == "cliente":
+                merged["datos"] = soltar_de_wispro(row, merged)
             self.conn().execute(
                 "UPDATE elementos SET tipo = ?, nombre = ?, estado = ?, lon = ?, lat = ?, datos = ?, carta = ?, notas = ?, "
                 "modificado = ?, modificado_por = ?, version = ? WHERE id = ?",
@@ -2093,6 +2105,38 @@ def datos_field(data: dict):
     return clean
 
 
+def soltar_de_wispro(row, merged: dict) -> str:
+    """Al editar a mano un cliente, lo que se cambió deja de venir de Wispro (sale de
+    wispro_llenados: la sincronización ya no lo pisa), y si se lo movió, su ubicación
+    deja de ser aproximada. Devuelve los datos (JSON) que se guardan."""
+    try:
+        datos = json.loads(merged["datos"] or "{}")
+    except ValueError:
+        return merged["datos"]
+    if not isinstance(datos, dict):
+        return merged["datos"]
+    viejos = datos_de(row)
+    llenados = [k for k in str(datos.get("wispro_llenados") or "").split(",") if k]
+    quedan = []
+    for k in llenados:
+        if k == "nombre":
+            cambio = merged["nombre"] != row["nombre"]
+        elif k == "estado":
+            cambio = merged["estado"] != row["estado"]
+        else:
+            cambio = str(datos.get(k) or "") != str(viejos.get(k) or "")
+        if not cambio:
+            quedan.append(k)
+    if quedan != llenados:
+        if quedan:
+            datos["wispro_llenados"] = ",".join(quedan)
+        else:
+            datos.pop("wispro_llenados", None)
+    if (merged["lon"], merged["lat"]) != (row["lon"], row["lat"]):
+        datos.pop("ubicacion_aprox", None)
+    return json.dumps(datos, ensure_ascii=False)
+
+
 def bloque_carta(key, campo: str) -> str:
     if not isinstance(key, str) or not BLOQUE_CARTA.fullmatch(key):
         raise ApiError(HTTPStatus.BAD_REQUEST, f"carta.{campo} inválido.")
@@ -2621,7 +2665,7 @@ class Wispro:
         real = data.get("status") if isinstance(data, dict) and isinstance(data.get("status"), int) else estado
         if 401 in (estado, real):
             raise IntegracionError("no aceptó el token", 401)
-        if estado != 200 or real != 200:
+        if estado not in (200, 201) or real not in (200, 201):
             detalle = ""
             if isinstance(data, dict):
                 errores = data.get("errors")
@@ -4590,6 +4634,7 @@ class Integraciones:
         self._probando = threading.Lock()  # y una prueba de conexión por vez
         self.despertar = threading.Event()  # para que el lector de las OLT no espere a su turno
         self.tras_lectura = None  # (eq, lectura) -> None: lo llama cada lectura directa buena (el detector de cortes)
+        self._sinc_candados = {}  # red -> candado de la sincronización (no se borra al releer la configuración)
         self._sinc_ultima = {}  # red -> resultado de la última vuelta de la sincronización con Wispro
 
     # --- configuración (se relee sola cuando cambia el archivo)
@@ -5755,35 +5800,62 @@ class Integraciones:
         cada = cada if isinstance(cada, int) and not isinstance(cada, bool) else SINC_S
         return {"activo": True, "cada_s": max(SINC_MINIMO_S, cada), "naps": s.get("naps") is True}
 
+    @contextlib.contextmanager
     def _candado_red(self, red_id: int):
+        """Una sincronización (o creación de NAPs) por red a la vez, también entre la API
+        y el comando integraciones, que son procesos distintos: un candado de archivo
+        junto a integraciones.json, además del de los hilos."""
         with self._candado:
-            return self._candados.setdefault(("sinc", red_id), threading.Lock())
+            hilo = self._sinc_candados.setdefault(red_id, threading.Lock())
+        with hilo:
+            ruta = os.path.join(os.path.dirname(os.path.abspath(self.ruta)), f".sincronizacion-{int(red_id)}.lock")
+            with open(ruta, "a") as fh:
+                fcntl.flock(fh, fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(fh, fcntl.LOCK_UN)
 
     def ultima_sincronizacion(self, red_id: int):
         return self._sinc_ultima.get(red_id)
 
     def sincronizar(self, store, red_id: int, naps=None) -> dict:
         """Una vuelta de la sincronización de una red. naps=None: lo que diga su
-        configuración. Nunca lanza: una falla queda en "error" y no toca nada."""
+        configuración. Nunca lanza: una falla al leer Wispro queda en "error" y no toca
+        nada; una falla al crear NAPs queda en "error_naps" (los clientes ya quedaron)."""
         inicio = time.monotonic()
         res = {"cuando": now_iso(), "altas": 0, "vinculados": 0, "cambios": 0, "movidos": 0, "bajas": 0,
-               "naps_creadas": 0, "omitidos": [], "error": None}
+               "naps_creadas": 0, "omitidos": [], "error": None, "error_naps": None}
         with self._candado_red(red_id):
             try:
                 w, dw = self.wispro_fresco(red_id)
+                incompleto = incompleto_wispro(dw)
+                if incompleto:
+                    raise IntegracionError(incompleto)
                 solo = None
                 if self.misma_cuenta(red_id):
                     solo = {n.get("id") for r in store.naps_red(red_id) for n in [caja_de_wispro(dw, r)[0]] if n}
 
                 def preparar():
-                    plan = plan_sincronizacion(dw, store.naps_red(red_id), store.clientes_red(red_id), solo)
+                    plan = plan_sincronizacion(dw, store.naps_red(red_id), store.clientes_red(red_id), solo,
+                                               store.contratos_borrados(red_id))
                     return plan["_nuevos"], plan["_cambios"], {k: v for k, v in plan.items() if not k.startswith("_")}
 
                 res.update(store.aplicar_sincronizacion(red_id, preparar, USUARIO_SINC))
                 cfg = self.sincronizacion(red_id) or {}
                 if naps if naps is not None else cfg.get("naps"):
-                    hechas = self._naps_a_wispro(store, red_id, w, dw, True, SINC_NAPS_POR_VUELTA, SINC_PAUSA_NAP_S)
+                    try:
+                        hechas = self._naps_a_wispro(store, red_id, w, dw, True, SINC_NAPS_POR_VUELTA, SINC_PAUSA_NAP_S)
+                    except IntegracionError as err:  # los clientes ya quedaron; las NAPs, en la vuelta siguiente
+                        hechas = {"creadas": getattr(err, "creadas", []), "dudosas": [], "rechazadas": [],
+                                  "bloqueo": None}
+                        res["error_naps"] = f"Wispro {err}"
                     res["naps_creadas"] = len(hechas["creadas"])
+                    if hechas.get("bloqueo"):
+                        res["error_naps"] = hechas["bloqueo"]
+                    if hechas.get("rechazadas"):
+                        res["omitidos"].append({"motivo": "cajas que Wispro no aceptó crear", "cantidad": len(hechas["rechazadas"]),
+                                                "ejemplos": [f"{d['nombre']} ({d['motivo']})" for d in hechas["rechazadas"][:20]]})
                     if hechas["dudosas"]:
                         res["omitidos"].append({"motivo": "cajas con una NAP de Wispro de otro nombre a menos de 150 m: "
                                                 "vincularlas a mano desde su ficha", "cantidad": len(hechas["dudosas"]),
@@ -5812,19 +5884,28 @@ class Integraciones:
 
     def _naps_a_wispro(self, store, red_id, w, dw, aplicar, limite, pausa) -> dict:
         plan = plan_naps_a_wispro(dw, store.naps_red(red_id))
-        plan["creadas"] = []
+        plan["creadas"], plan["rechazadas"] = [], []
         if not aplicar:
             return plan
         for c in plan["por_nombre"]:
             store.anotar_nap_wispro(c["id"], c["nap_id"], USUARIO_SINC)
-        for i, c in enumerate(plan["crear"][:limite] if limite is not None else plan["crear"]):
-            if i and pausa:
-                time.sleep(pausa)
-            nap = w.crear_nap(campos_nap(c))
-            store.anotar_nap_wispro(c["id"], nap["id"], USUARIO_SINC)
-            plan["creadas"].append({"id": c["id"], "nombre": c["nombre"], "nap_id": nap["id"]})
-        if plan["creadas"]:
-            self.olvidar(("wispro", red_id))  # la próxima lectura ya las trae
+        try:
+            for i, c in enumerate(plan["crear"][:limite] if limite is not None else plan["crear"]):
+                if i and pausa:
+                    time.sleep(pausa)
+                try:
+                    nap = w.crear_nap(campos_nap(c))
+                except IntegracionError as err:
+                    if err.codigo in (400, 404, 409, 412, 422):  # esa caja no (se sigue con las otras)
+                        plan["rechazadas"].append({"id": c["id"], "nombre": c["nombre"], "motivo": str(err)[:200]})
+                        continue
+                    err.creadas = plan["creadas"]
+                    raise
+                store.anotar_nap_wispro(c["id"], nap["id"], USUARIO_SINC)
+                plan["creadas"].append({"id": c["id"], "nombre": c["nombre"], "nap_id": nap["id"]})
+        finally:
+            if plan["creadas"]:
+                self.olvidar(("wispro", red_id))  # la próxima lectura ya las trae
         return plan
 
 
@@ -6014,6 +6095,19 @@ def plan_importacion(dw: DatosWispro, naps_rows, clientes_rows, igual=(), olts=N
 
 
 
+def incompleto_wispro(dw: "DatosWispro"):
+    """Si una lectura de Wispro parece incompleta (contratos sin sus clientes, o con
+    cajas sin la lista de cajas), por qué; si no, None. Con eso no se toca nada:
+    se borrarían datos que la vuelta siguiente vuelve a poner."""
+    if dw.contratos and not dw.clientes:
+        return "devolvió los contratos sin la lista de clientes"
+    if not dw.naps and any(c.get("nap_id") for c in dw.contratos):
+        return "devolvió contratos con caja sin la lista de cajas"
+    if not dw.contratos and not dw.clientes and not dw.naps:
+        return "no devolvió nada"
+    return None
+
+
 def lugar_texto(lonlat) -> str:
     return f"{lonlat[0]:.7f},{lonlat[1]:.7f}"
 
@@ -6042,7 +6136,7 @@ def lugar_de_contrato(item: dict, nap):
     return None, None
 
 
-def plan_sincronizacion(dw: "DatosWispro", naps_rows, clientes_rows, solo_naps=None) -> dict:
+def plan_sincronizacion(dw: "DatosWispro", naps_rows, clientes_rows, solo_naps=None, borrados=()) -> dict:
     """Lo que cambia en el mapa en una vuelta: clientes nuevos (_nuevos), cambios en los
     que ya están (_cambios) y lo que no se pudo hacer (omitidos). Usa el mismo cruce que
     la ficha de la caja y "Traer de Wispro". A diferencia de "Traer de Wispro", agrega
@@ -6066,6 +6160,9 @@ def plan_sincronizacion(dw: "DatosWispro", naps_rows, clientes_rows, solo_naps=N
         nap = dw.naps_por_id.get(item["nap"]) if item["nap"] else None
         en_traza = cruce.en_traza(cid)
         if en_traza and not en_traza.get("dudosos"):
+            continue
+        if str(cid).lower() in borrados:
+            omitir("su cliente se borró del mapa a mano: no se vuelve a agregar", item)
             continue
         if solo_naps is not None and (nap is None or nap.get("id") not in solo_naps):
             omitir("su caja no es de esta red (la cuenta de Wispro es de varias redes)", item)
@@ -6127,6 +6224,8 @@ def plan_sincronizacion(dw: "DatosWispro", naps_rows, clientes_rows, solo_naps=N
             if estado != row["estado"]:
                 cambio["estado"] = estado
         ult = datos.get("wispro_lugar")
+        if ult and lugar_texto([row["lon"], row["lat"]]) != ult:
+            datos.pop("ubicacion_aprox", None)  # lo ubicó alguien a mano
         if ult:
             lugar, aprox = lugar_de_contrato(item, nap)
             if lugar is not None and lugar_texto(lugar) != ult and lugar_texto([row["lon"], row["lat"]]) == ult:
@@ -6177,15 +6276,22 @@ def plan_naps_a_wispro(dw: "DatosWispro", naps_rows) -> dict:
     el mismo nombre y solo hay que anotar (por_nombre) y las que tienen cerca (a menos de
     DUDA_CAJA_M) una NAP de Wispro que no es de ninguna caja: podría ser la misma con
     otro nombre, y se vinculan a mano desde su ficha (dudosas)."""
-    usadas, sueltas, por_nombre, vinculadas = set(), [], [], 0
+    usadas, sueltas, por_nombre, vinculadas, perdidas, repetidas = set(), [], [], 0, [], []
+    por_nap = Counter(caja_de_wispro(dw, r)[0].get("id") for r in naps_rows if caja_de_wispro(dw, r)[0] is not None)
     for r in naps_rows:
+        if r["estado"] in ("proyectado", "baja"):
+            continue  # una caja que todavía no está (o ya no está) no va a Wispro
         nap, por = caja_de_wispro(dw, r)
         if nap is None:
+            if por == "perdida":
+                perdidas.append({"id": r["id"], "nombre": r["nombre"]})
             sueltas.append(r)
             continue
         usadas.add(nap.get("id"))
         if por == "vinculada":
             vinculadas += 1
+        elif por_nap[nap.get("id")] > 1:
+            repetidas.append({"id": r["id"], "nombre": r["nombre"], "nap": nap.get("name")})
         else:
             por_nombre.append({"id": r["id"], "nombre": r["nombre"], "nap_id": nap.get("id"), "nap": nap.get("name")})
     libres = [(n, ubicacion(n.get("latitude"), n.get("longitude"))) for i, n in dw.naps_por_id.items()
@@ -6201,7 +6307,16 @@ def plan_naps_a_wispro(dw: "DatosWispro", naps_rows) -> dict:
             continue
         crear.append({"id": r["id"], "nombre": r["nombre"] or f"NAP {r['id']}", "lon": r["lon"], "lat": r["lat"],
                       "puertos": datos_de(r).get("puertos")})
-    return {"crear": crear, "por_nombre": por_nombre, "dudosas": dudosas, "vinculadas": vinculadas}
+    # Cajas vinculadas con NAPs que Wispro no lista: más probable una lista incompleta que
+    # NAPs borradas. Así no se crea nada (se crearían otra vez las que ya están).
+    bloqueo = None
+    if perdidas:
+        bloqueo = (f"Wispro no lista {len(perdidas)} NAP{'s' if len(perdidas) != 1 else ''} vinculada"
+                   f"{'s' if len(perdidas) != 1 else ''} a cajas del mapa ({', '.join(str(p['nombre']) for p in perdidas[:5])})")
+        bloqueo += ": no se crea ninguna hasta aclararlo (si se borraron en Wispro, volvé a vincular esas cajas desde su ficha)"
+        crear = []
+    return {"crear": crear, "por_nombre": por_nombre, "dudosas": dudosas, "vinculadas": vinculadas,
+            "repetidas": repetidas, "bloqueo": bloqueo}
 
 
 def campos_nap(c: dict) -> dict:
@@ -7639,11 +7754,15 @@ def cli_sincronizar(store: Store, ruta: str, args) -> int:
     if que not in ("", "on", "off", "ahora"):
         raise SystemExit("Qué hacer: on (prender la rutina), off (apagarla) o ahora (una vuelta ya).")
     s = w.get("sincronizar") if isinstance(w.get("sincronizar"), dict) else {}
+    if args.naps and args.sin_naps:
+        raise SystemExit("--naps o --sin-naps, no los dos.")
+    if args.cada is not None and args.cada < SINC_MINIMO_S:
+        raise SystemExit(f"--cada tiene que ser de {SINC_MINIMO_S} segundos o más.")
+    guardado = s.get("cada_s")
+    guardado = guardado if isinstance(guardado, int) and not isinstance(guardado, bool) else SINC_S
+    naps = True if args.naps else False if args.sin_naps else s.get("naps") is True
     if que in ("on", "off"):
-        cada = args.cada if args.cada is not None else s.get("cada_s", SINC_S)
-        if not isinstance(cada, int) or cada < SINC_MINIMO_S:
-            raise SystemExit(f"--cada tiene que ser de {SINC_MINIMO_S} segundos o más.")
-        naps = True if args.naps else False if args.sin_naps else s.get("naps") is True
+        cada = args.cada if args.cada is not None else max(SINC_MINIMO_S, guardado)
         w["sincronizar"] = {"activo": que == "on", "cada_s": cada, "naps": naps}
         guardar_config(ruta, data)
         if que == "on":
@@ -7654,7 +7773,7 @@ def cli_sincronizar(store: Store, ruta: str, args) -> int:
         return 0
     if que == "ahora":
         integ = Integraciones(ruta)
-        res = integ.sincronizar(store, red["id"], naps=s.get("naps") is True)
+        res = integ.sincronizar(store, red["id"], naps=naps)
         if res["error"]:
             print(f"No se pudo: {res['error']}. No se cambió nada.")
             return 1
@@ -7664,9 +7783,12 @@ def cli_sincronizar(store: Store, ruta: str, args) -> int:
         for o in res["omitidos"]:
             ej = f": {', '.join(o['ejemplos'][:8])}{'…' if o['cantidad'] > 8 else ''}" if o["ejemplos"] else ""
             print(f"  No se hizo ({o['cantidad']}): {o['motivo']}{ej}")
+        if res.get("error_naps"):
+            print(f"Cajas a Wispro: {res['error_naps']}.")
+            return 1
         return 0
     if s.get("activo") is True:
-        print(f"{red['nombre']}: se sincroniza con Wispro cada {max(SINC_MINIMO_S, s.get('cada_s', SINC_S))} s"
+        print(f"{red['nombre']}: se sincroniza con Wispro cada {max(SINC_MINIMO_S, guardado)} s"
               + ("; pasa a Wispro las cajas que le falten" if s.get("naps") else "") + ".")
     else:
         print(f"{red['nombre']}: la sincronización con Wispro está apagada.")
@@ -7675,6 +7797,8 @@ def cli_sincronizar(store: Store, ruta: str, args) -> int:
 
 def cli_naps_a_wispro(store: Store, ruta: str, args) -> int:
     red = elegir_red(store, args.red)
+    if args.limite is not None and args.limite < 1:
+        raise SystemExit("--limite tiene que ser 1 o más.")
     integ = Integraciones(ruta)
     if integ.wispro(red["id"]) is None:
         raise SystemExit(f"{red['nombre']} no está conectada con Wispro.")
@@ -7684,6 +7808,12 @@ def cli_naps_a_wispro(store: Store, ruta: str, args) -> int:
         raise SystemExit(f"Wispro {err}. Lo que se alcanzó a crear quedó anotado en cada caja.")
     print(f"Cajas de {red['nombre']} ya vinculadas con su NAP de Wispro: {plan['vinculadas']}.")
     print(f"Con el mismo nombre en Wispro{' (quedaron vinculadas)' if args.aplicar else ''}: {len(plan['por_nombre'])}.")
+    if plan.get("repetidas"):
+        print(f"Varias cajas del mapa con el nombre de una misma NAP de Wispro ({len(plan['repetidas'])}): no se vinculan "
+              "solas; vinculá la que corresponda desde su ficha: "
+              + ", ".join(f"{d['nombre']} → «{d['nap']}»" for d in plan["repetidas"][:20]))
+    if plan.get("bloqueo"):
+        print(f"Ojo: {plan['bloqueo']}.")
     if plan["dudosas"]:
         print(f"No se crean porque tienen cerca una NAP de Wispro de otro nombre ({len(plan['dudosas'])}); "
               "vinculalas desde su ficha si son la misma:")
@@ -7692,6 +7822,10 @@ def cli_naps_a_wispro(store: Store, ruta: str, args) -> int:
     if args.aplicar:
         print(f"Creadas en Wispro: {len(plan['creadas'])}"
               + (f" de {len(plan['crear'])} (límite {args.limite})" if args.limite is not None else "") + ".")
+        for d in plan["rechazadas"]:
+            print(f"  Wispro no aceptó {d['nombre']}: {d['motivo']}")
+        if plan["rechazadas"] or plan.get("bloqueo"):
+            return 1
     else:
         nombres = ", ".join(c["nombre"] for c in plan["crear"][:20])
         print(f"Se crearían en Wispro: {len(plan['crear'])}" + (f" ({nombres}{'…' if len(plan['crear']) > 20 else ''})"

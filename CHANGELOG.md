@@ -18,9 +18,13 @@ API, el comando `integraciones` y la ficha del cliente. Sin cambios en la base.
   [--limite N]` y, con `--naps`, la rutina (hasta 20 por vuelta). Las del
   mismo nombre solo se vinculan; las que tienen cerca una NAP de Wispro de
   otro nombre no se crean.
+- Cuidados (de la revisión): lo corregido a mano en traza deja de venir de
+  Wispro; un cliente borrado a mano no vuelve; una lectura incompleta de Wispro
+  no toca nada; no se crean NAPs si Wispro deja de listar una vinculada, ni
+  desde dos procesos a la vez; una NAP rechazada no frena a las demás.
 - `GET /api/integracion/sincronizacion?red=N`: la última vuelta.
 - Ficha del cliente: «En Wispro» (estado del contrato) y «Ubicación aproximada».
-- Probado: 118 pruebas de Python (15 nuevas en `test_sincronizacion.py`, con un
+- Probado: 127 pruebas de Python (24 nuevas en `test_sincronizacion.py`, con un
   Wispro falso que acepta POST) y las 6 de Node. Falta probar contra el Wispro
   real la creación de NAPs (`--aplicar --limite 1`).
 

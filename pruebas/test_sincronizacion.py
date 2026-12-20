@@ -49,6 +49,9 @@ class WisproFalso:
         self.posts = 0
         self.caido = False
         self.pide_envoltorio = False  # True: solo acepta {"nap": {...}}
+        self.rechazar = set()  # nombres de NAP que responde 422
+        self.vacias = set()  # colecciones que responde vacías (una lectura incompleta)
+        self.lento = 0.0  # segundos que tarda cada POST
         self._n = 0
         falso = self
 
@@ -71,6 +74,8 @@ class WisproFalso:
                          "/olts": [{"id": U(900), "name": "OLT - CARCA"}]}.get(u.path)
                 if items is None:
                     return self._responder(404, {"detail": "Not Found"})
+                if u.path.strip("/") in falso.vacias:
+                    items = []
                 q = parse_qs(u.query)
                 pagina = int(q.get("page", ["1"])[0])
                 por = min(int(q.get("per_page", ["20"])[0]), 3)  # fuerza varias páginas
@@ -91,6 +96,10 @@ class WisproFalso:
                 if u.path != "/naps":
                     return self._responder(404, {"detail": "Not Found"})
                 campos = cuerpo.get("nap") if falso.pide_envoltorio else cuerpo
+                time.sleep(falso.lento)
+                if isinstance(campos, dict) and campos.get("name") in falso.rechazar:
+                    return self._responder(200, {"status": 422, "message": "Invalid record",
+                                                 "errors": {"name": ["ya está en uso"]}})
                 if not isinstance(campos, dict) or not campos.get("name"):
                     return self._responder(200, {"status": 400, "message": "Invalid record",
                                                  "errors": {"name": ["no puede estar en blanco"]}})
@@ -165,7 +174,9 @@ class SincronizacionTest(unittest.TestCase):
         # trae solo lo de sus cajas (eso se prueba aparte).
         api.guardar_config(self.config, {"redes": {}})
         w = self.w
-        w.caido, w.pide_envoltorio, w.posts = False, False, 0
+        w.caido, w.pide_envoltorio, w.posts, w.lento = False, False, 0, 0.0
+        w.rechazar.clear()
+        w.vacias.clear()
         w.creadas.clear()
         w.naps[:] = [nap_w(1, "C01", LAT0, LON0)]
         w.clientes[:] = [cliente_w(1, "Gómez Ana"), cliente_w(2, "Pereyra Luis"), cliente_w(3, "Sin Nada"),
@@ -489,6 +500,116 @@ class SincronizacionTest(unittest.TestCase):
         r = correr("sincronizar", str(red), "off")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(api.leer_config(self.config)["redes"][str(red)]["wispro"]["sincronizar"]["activo"])
+
+    # ------------------------------------------------------------- lo que encontró la revisión
+
+    def test_editado_a_mano_ya_no_lo_pisa_wispro(self):
+        red = self.red("A mano")
+        self.sinc(red)
+        ana = self.clientes(red)[U(201)]
+        datos = dict(ana["datos"], direccion="Belgrano 801 (fondo)")
+        self.ok("PUT", f"/api/elementos/{ana['id']}", {"nombre": "Ana corregida", "estado": "baja", "datos": datos,
+                                                        "version": ana["version"]})
+        self.w.contratos[0]["address_number"] = "999"
+        self.w.contratos[0]["ont_serial_number"] = "HWTC00000009"
+        self.sinc(red)
+        p = self.clientes(red)[U(201)]
+        self.assertEqual((p["nombre"], p["estado"], p["datos"]["direccion"]), ("Ana corregida", "baja", "Belgrano 801 (fondo)"))
+        self.assertEqual(p["datos"]["ont"], "HWTC00000009")  # lo que no se tocó sigue a Wispro
+
+    def test_movido_a_mano_deja_de_ser_aproximado(self):
+        red = self.red("Aprox")
+        self.sinc(red)
+        luis = self.clientes(red)[U(202)]
+        self.ok("PUT", f"/api/elementos/{luis['id']}", {"lon": LON0 + 0.0005, "lat": LAT0, "version": luis["version"]})
+        self.assertNotIn("ubicacion_aprox", self.clientes(red)[U(202)]["datos"])
+
+    def test_borrado_a_mano_no_vuelve(self):
+        red = self.red("Borrado")
+        self.sinc(red)
+        ana = self.clientes(red)[U(201)]
+        self.ok("DELETE", f"/api/elementos/{ana['id']}?version={ana['version']}")
+        res = self.sinc(red)
+        self.assertEqual(res["altas"], 0)
+        self.assertNotIn(U(201), self.clientes(red))
+        self.assertIn("su cliente se borró del mapa a mano: no se vuelve a agregar", {o["motivo"] for o in res["omitidos"]})
+
+    def test_lectura_incompleta_no_toca_nada(self):
+        red = self.red("Incompleta")
+        self.sinc(red)
+        v = self.store.version()
+        for coleccion in ("clients", "naps"):
+            self.w.vacias = {coleccion}
+            res = self.sinc(red)
+            self.assertTrue(res["error"], coleccion)
+            self.assertEqual(self.store.version(), v, coleccion)
+        self.assertEqual(self.clientes(red)[U(201)]["datos"]["abonado"], "501")
+
+    def test_naps_no_se_crean_si_wispro_no_lista_las_vinculadas(self):
+        red, _ = self.red_con_cajas("NAPs perdidas", naps=True)
+        self.assertEqual(self.sinc(red)["naps_creadas"], 2)
+        self.w.vacias = {"naps"}
+        self.w.contratos[:] = [c for c in self.w.contratos if not c["nap_id"]]  # que no la frene la otra regla
+        res = self.integ.naps_a_wispro(self.store, red, aplicar=True, pausa=0)
+        self.assertEqual(res["creadas"], [])
+        self.assertTrue(res["bloqueo"])
+        self.assertEqual(self.w.posts, 2)
+        res = self.sinc(red)
+        self.assertTrue(res["error_naps"])
+        self.assertEqual(self.w.posts, 2)
+
+    def test_naps_desde_dos_procesos_a_la_vez(self):
+        red, _ = self.red_con_cajas("Dos procesos", sincronizar=False)
+        self.w.lento = 0.2
+        otra = api.Integraciones(self.config)  # como el comando, con su propio objeto
+        hilos = [threading.Thread(target=i.naps_a_wispro, args=(self.store, red), kwargs={"aplicar": True, "pausa": 0})
+                 for i in (self.integ, otra)]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join()
+        self.assertEqual(sorted(c["name"] for c in self.w.creadas), ["C02", "C04"])
+
+    def test_una_nap_rechazada_no_frena_las_otras(self):
+        red, _ = self.red_con_cajas("Rechazada", naps=True)
+        self.w.rechazar = {"C02"}
+        res = self.sinc(red)
+        self.assertIsNone(res["error"])
+        self.assertEqual(res["naps_creadas"], 1)
+        self.assertEqual([c["name"] for c in self.w.creadas], ["C04"])
+        self.assertIn("cajas que Wispro no aceptó crear", {o["motivo"] for o in res["omitidos"]})
+        rutina = api.Sincronizador(self.integ, self.store)
+        rutina.vuelta(0.0, [red])
+        self.assertEqual(rutina.fallas[red], 0)
+
+    def test_cajas_proyectadas_y_nombres_repetidos(self):
+        red = self.red("Proyectadas", sincronizar=False)
+        self.ok("POST", "/api/elementos", {"red": red, "tipo": "nap", "nombre": "C50", "estado": "proyectado",
+                                            "lon": LON0 + 0.05, "lat": LAT0}, status=201)
+        self.elemento(red, "nap", "C01", LON0 + 0.0001, LAT0)
+        self.elemento(red, "nap", "C-01", LON0 + 0.0002, LAT0)  # la misma clave que C01
+        plan = self.integ.naps_a_wispro(self.store, red, aplicar=True, pausa=0)
+        self.assertEqual(plan["crear"], [])
+        self.assertEqual(sorted(d["nombre"] for d in plan["repetidas"]), ["C-01", "C01"])
+        self.assertTrue(all("wispro_nap" not in api.datos_de(r) for r in self.store.naps_red(red)))
+        self.assertEqual(self.w.posts, 0)
+
+    def test_comando_limite_y_banderas(self):
+        red = self.red("Banderas")
+
+        def correr(*args):
+            return subprocess.run([sys.executable, "-I", API_PY, "--db", self.db, "integraciones", *args,
+                                   "--archivo", self.config], capture_output=True, text=True, timeout=60,
+                                  stdin=subprocess.DEVNULL)
+
+        self.assertIn("1 o más", correr("naps-a-wispro", str(red), "--aplicar", "--limite", "0").stderr)
+        self.assertIn("no los dos", correr("sincronizar", str(red), "on", "--naps", "--sin-naps").stderr)
+        data = api.leer_config(self.config)
+        data["redes"][str(red)]["wispro"]["sincronizar"]["cada_s"] = "30"
+        api.guardar_config(self.config, data)
+        self.assertEqual(correr("sincronizar", str(red)).returncode, 0)
+        self.assertEqual(correr("sincronizar", str(red), "off").returncode, 0)
+        self.assertEqual(self.w.posts, 0)
 
 
 if __name__ == "__main__":

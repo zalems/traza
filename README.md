@@ -466,19 +466,29 @@ sudo /srv/ftth/bin/integraciones naps-a-wispro CARCARAÑA --aplicar   # crea las
   contrato de un contrato queda vinculado. A los vinculados la rutina les
   lleva lo que vino de Wispro (nombre, estado, caja, ONT, dirección, números)
   y completa lo vacío; lo que se cargó a mano y no vino de Wispro no se toca.
+  Si alguien corrige a mano en traza algo que vino de Wispro (el nombre, el
+  estado, la dirección), desde ahí ese dato es de traza y la rutina no lo
+  pisa. Un cliente que se borra del mapa a mano no se vuelve a agregar.
   La posición: se mueve con Wispro mientras nadie lo haya movido; si un
   técnico lo puso en su casa, queda ahí. La ficha del cliente dice su estado
   «En Wispro» (habilitado, alertado, degradado, deshabilitado o baja).
 - **Bajas.** Un contrato que Wispro ya no tiene queda «baja» en la ficha; no
   se borra nada. Si de una vez desaparecen muchos (más del 20 % y más de 5),
-  no se marca ninguno: es más probable una lista incompleta de Wispro.
+  no se marca ninguno: es más probable una lista incompleta de Wispro. Por
+  lo mismo, si Wispro devuelve los contratos sin la lista de clientes o de
+  cajas, esa vuelta no toca nada.
 - **Cajas a Wispro** (`--naps`, o el comando `naps-a-wispro`). Las cajas del
   mapa que Wispro no tiene se crean en Wispro (nombre, ubicación y bocas;
   la OLT y el puerto PON se eligen en Wispro, la API no los deja escribir)
   y quedan vinculadas. Una caja con el mismo nombre en Wispro solo se
   vincula. Una caja que tiene a menos de 150 m una NAP de Wispro de otro
   nombre no se crea (podría ser la misma): se vincula a mano desde su ficha.
-  La rutina crea hasta 20 por vuelta.
+  Tampoco las cajas «proyectado» o «baja», ni las que repiten el nombre de
+  otra. Si Wispro deja de listar una NAP que ya estaba vinculada, no se crea
+  ninguna hasta aclararlo (así no se duplican). Una caja que Wispro rechaza
+  queda en la lista de lo que no se hizo y no frena a las demás. La rutina
+  crea hasta 20 por vuelta, y la API y el comando no crean a la vez (un
+  candado de archivo por red).
 - Lo que hace queda en el historial con el usuario `wispro-sync`. La última
   vuelta se ve en `GET /api/integracion/sincronizacion?red=N` y en el log del
   servicio. Si Wispro falla, no se toca nada y se reintenta (cada vez más
