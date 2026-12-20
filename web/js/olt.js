@@ -8,6 +8,7 @@ import { api } from './api.js';
 import * as F from './fibras.js';
 import { dbTexto, haceCuanto, textoBocas, textoClientesCaja, tiempo, viejo } from './integracion.js';
 import { bps, setupEquipos } from './equipos.js';
+import { MOTIVOS_CAIDA, contarMotivos, motivoDe, pasaMotivo, textoMotivo } from './causas.js';
 
 const SONDEO_MS = 60 * 1000; // la OLT se lee cada uno o dos minutos
 const PAGINA = 120; // ONT que se dibujan de una vez
@@ -140,7 +141,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
   const detalles = new Map(); // `${red}|${ont}|${horas}` -> { datos | error }
   let ontAbierta = null;
   let ponAbierto = null;
-  let filtro = { texto: '', estado: 'todas', pon: '', orden: 'puerto', grupo: null, mostradas: PAGINA };
+  let filtro = { texto: '', estado: 'todas', motivo: '', pon: '', orden: 'puerto', grupo: null, mostradas: PAGINA };
   let filtroCajas = { ver: 'todas', orden: 'nombre' };
   let textoCopia = null;
   let apagados = []; // lo que queda detrás del tablero mientras está abierto (sin foco ni toques)
@@ -238,7 +239,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
   // ----------------------------------------------------------- navegación
 
   function irAOnts(cambios) {
-    filtro = { texto: '', estado: 'todas', pon: '', orden: filtro.orden, grupo: null, mostradas: PAGINA, ...cambios };
+    filtro = { texto: '', estado: 'todas', motivo: '', pon: '', orden: filtro.orden, grupo: null, mostradas: PAGINA, ...cambios };
     ontAbierta = null;
     elegirPestana('onts');
   }
@@ -427,13 +428,22 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     const r = datos.resumen;
     const cifra = (n, texto, sub, estado, clase = '') => h(`button.olt-cifra${clase}`, { type: 'button', onclick: () => irAOnts({ estado }) },
       h('strong', { text: n }), h('span', { text: texto }), sub ? h('small', { text: sub }) : null);
-    const causas = [r.fibra ? `${r.fibra} sin luz` : null, r.energia ? `${r.energia} sin energía` : null, r.otras ? `${r.otras} sin causa` : null].filter(Boolean).join(' · ');
+    // «Sin señal» con cada causa aparte: los técnicos van directo a las sin luz o a las sin energía.
+    const porCausa = { fibra: r.fibra, energia: r.energia, otra: r.otras };
+    const causas = MOTIVOS_CAIDA.filter(([k]) => porCausa[k]).map(([k]) => h('button.olt-causa', {
+      type: 'button', 'data-motivo': k, onclick: () => irAOnts({ estado: 'caidas', motivo: k }),
+      'aria-label': `Ver las ${porCausa[k]} ONT ${textoMotivo(k)}`,
+    }, `${porCausa[k]} ${textoMotivo(k)}`));
+    const sinSenal = h(`div.olt-cifra.olt-cifra-causas${r.caidas ? '.nivel-caida' : ''}`, {},
+      h('button.olt-cifra-ir', { type: 'button', onclick: () => irAOnts({ estado: 'caidas' }) },
+        h('strong', { text: r.caidas }), h('span', { text: 'sin señal' })),
+      causas.length ? h('small.olt-causas', {}, ...causas) : null);
     const bajas = r.atencion + r.criticas;
     const sinMapa = r.onts - r.en_mapa;
     const cifras = h('div.olt-cifras', {},
       cifra(r.onts, 'ONT en la OLT', null, 'todas'),
       cifra(r.en_linea, 'en línea', r.onts ? `${Math.round((r.en_linea / r.onts) * 100)} %` : null, 'en-linea', '.nivel-bien'),
-      cifra(r.caidas, 'sin señal', causas, 'caidas', r.caidas ? '.nivel-caida' : ''),
+      sinSenal,
       cifra(bajas, 'con señal baja', r.criticas ? `${r.criticas} al límite` : null, 'baja', bajas ? (r.criticas ? '.nivel-mal' : '.nivel-atencion') : ''),
       cifra(sinMapa, 'sin su cliente en el mapa', null, 'sin-mapa'),
     );
@@ -598,6 +608,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     const palabras = sinTildes(filtro.texto).split(/\s+/).filter(Boolean);
     const g = filtro.grupo;
     let lista = datos.onts.filter((o) => pasaEstado[filtro.estado](o)
+      && pasaMotivo(o, filtro.estado === 'caidas' ? filtro.motivo : '')
       && (!filtro.pon || `${o.olt}|${o.interfaz}` === filtro.pon)
       && (!g || g.ids?.has(o.panel_id) || g.sns?.has(o.sn))
       && palabras.every((p) => o.buscar.includes(p)));
@@ -640,10 +651,11 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     caja.replaceChildren(...[
       buscar,
       h('div.olt-chips', { role: 'group', 'aria-label': 'Qué ONT ver' }, ...ESTADOS_ONT.map(([k, texto]) => {
-        const b = boton('', () => cambiar({ estado: k }), { 'aria-pressed': String(filtro.estado === k), 'data-estado': k });
+        const b = boton('', () => cambiar({ estado: k, motivo: '' }), { 'aria-pressed': String(filtro.estado === k), 'data-estado': k });
         b.append(texto, h('span.olt-cuenta', { text: cuenta(k) }));
         return b;
       })),
+      filtro.estado === 'caidas' ? chipsMotivo(cambiar) : null,
       h('div.olt-selectores', {},
         h('label', {}, h('span', { text: 'Puerto' }), h('select', { class: 'olt-sel-pon', onchange: (e) => cambiar({ pon: e.target.value }) },
           h('option', { value: '', text: 'Todos' }), ...pons.map(([v, t]) => h('option', { value: v, selected: v === filtro.pon, text: t })))),
@@ -654,9 +666,23 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     ].filter(Boolean));
     if (conFoco?.isConnected === false) {
       const igual = conFoco.dataset.estado ? caja.querySelector(`[data-estado="${conFoco.dataset.estado}"]`)
+        : conFoco.dataset.motivo ? caja.querySelector(`.olt-chips-motivo [data-motivo="${conFoco.dataset.motivo}"]`)
         : conFoco.className ? caja.querySelector(`.${conFoco.className.split(' ')[0]}`) : null;
       igual?.focus();
     }
+  }
+
+  // Con «Sin señal» elegido: separar por causa (sin luz, sin energía, sin causa).
+  function chipsMotivo(cambiar) {
+    const n = contarMotivos(datos.onts);
+    const total = n.fibra + n.energia + n.otra;
+    return h('div.olt-chips.olt-chips-motivo', { role: 'group', 'aria-label': 'Por qué no tienen señal' },
+      h('span.olt-chips-rotulo', { text: 'Por qué:' }),
+      ...[['', 'Todas', total], ...MOTIVOS_CAIDA.map(([k, t]) => [k, t, n[k]])].map(([k, texto, cuantas]) => {
+        const b = boton('', () => cambiar({ motivo: k }), { 'aria-pressed': String(filtro.motivo === k), 'data-motivo': k || 'todas' });
+        b.append(texto, h('span.olt-cuenta', { text: cuantas }));
+        return b;
+      }));
   }
 
   function filaOnt(o) {
@@ -668,7 +694,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     if (o.nivel === 'caida') {
       valor = 'sin señal';
       const cuando = o.ultima_caida ? `cayó ${haceCuanto(o.ultima_caida)}` : null;
-      linea += ` · ${[cuando, MOTIVO[o.motivo] && o.motivo !== 'otra' ? MOTIVO[o.motivo] : null].filter(Boolean).join(', ') || 'sin señal'}`;
+      linea += ` · ${[cuando, textoMotivo(motivoDe(o))].filter(Boolean).join(', ')}`;
     } else valor = o.rx === null ? 'sin lectura' : `${dbTexto(o.rx)} dBm`;
     const fila = h('button.olt-fila', { type: 'button', 'aria-expanded': String(abiertaYa), onclick: () => {
       ontAbierta = abiertaYa ? null : o.clave;
@@ -904,10 +930,10 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
       datosDe = null;
       ontAbierta = null;
       ponAbierto = null;
-      filtro = { texto: '', estado: 'todas', pon: '', orden: 'puerto', grupo: null, mostradas: PAGINA };
+      filtro = { texto: '', estado: 'todas', motivo: '', pon: '', orden: 'puerto', grupo: null, mostradas: PAGINA };
     }
     if (pon) {
-      filtro = { texto: '', estado: 'todas', pon, orden: filtro.orden, grupo: null, mostradas: PAGINA };
+      filtro = { texto: '', estado: 'todas', motivo: '', pon, orden: filtro.orden, grupo: null, mostradas: PAGINA };
       ontAbierta = null;
     }
     if (placa) equiposUI.mostrar(placa);

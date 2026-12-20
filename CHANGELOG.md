@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.16.2 · 20/12/2026
+
+- **Las caídas, separadas por causa, a un clic.** En el resumen de la OLT,
+  dentro de «sin señal», cada causa («3 sin luz», «12 sin energía», «32 sin
+  causa») es su propio botón y lleva a la pestaña ONT con solo esas. En la
+  pestaña ONT, con «Sin señal» elegido aparece una segunda fila, «Por qué:
+  Todas · Sin luz · Sin energía · Sin causa», cada una con su cuenta; la
+  cantidad de la lista («12 de 986 ONT») la respeta. Al elegir otro estado se
+  vuelve a todas las causas. El renglón de una ONT caída dice siempre la
+  causa, también «sin causa». La API ya mandaba la causa de cada ONT: cambia
+  solo el visor.
+- Probado: `node pruebas/causas.test.mjs` (nueva) y las 4 de Node de antes, y
+  en Chromium (escritorio y teléfono) el tablero con una OLT de mentira de 47
+  caídas (3 / 12 / 32): cada botón y cada chip filtra lo que dice, el foco
+  queda en el chip y no hay errores en la consola.
+
 ## 0.16.1 · 06/12/2026
 
 - **El chasis de la OLT no se pierde.** Al instalar 0.16.0 la API se reinició

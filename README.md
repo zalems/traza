@@ -779,7 +779,9 @@ lo que se lee de él) del visor, y
 `node pruebas/integracion.test.mjs` la medición virtual, la estabilidad y el
 resumen de cada caja, `node pruebas/zona.test.mjs` lo que se cuenta en una
 zona (los metros de la parte de cada cable que queda adentro, las bocas, los
-splitters, las cajas lejos de su ubicación de Wispro), y
+splitters, las cajas lejos de su ubicación de Wispro),
+`node pruebas/causas.test.mjs` cómo se separan las ONT caídas por su causa
+(sin luz, sin energía, sin causa), y
 `node pruebas/equipos.test.mjs` cómo se escribe un
 tráfico y dónde va cada slot en el frente de cada chasis (Node 20.19 o más
 nuevo; el de Debian 13 sirve).

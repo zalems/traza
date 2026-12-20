@@ -4731,6 +4731,72 @@ button.integ-enlace:active {
   font-size: 0.8rem;
 }
 
+/* «sin señal» con cada causa aparte: la cifra lleva a todas y cada causa a las suyas */
+.olt-cifra-causas {
+  padding: 0;
+}
+
+@media (hover: hover) {
+  .olt-cifra-causas:hover {
+    background: transparent;
+  }
+
+  .olt-cifra-ir:hover,
+  .olt-causa:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.olt-cifra-causas:active {
+  background: transparent;
+}
+
+.olt-cifra-ir {
+  display: grid;
+  align-content: start;
+  gap: 1px;
+  padding: 8px 10px 1px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+
+.olt-cifra-ir:active,
+.olt-causa:active {
+  background: var(--paper-dim);
+}
+
+.olt-causas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2px;
+  padding: 0 4px 5px;
+}
+
+.olt-causa {
+  min-height: var(--tap-s);
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.olt-chips-motivo {
+  align-items: center;
+  margin-top: 2px;
+}
+
+.olt-chips-rotulo {
+  color: var(--muted);
+  font-size: 0.867rem;
+  margin-right: 2px;
+}
+
 /* las novedades */
 .olt-novedades,
 .olt-recientes,
