@@ -9,11 +9,13 @@ import * as F from './fibras.js';
 import { dbTexto, haceCuanto, textoBocas, textoClientesCaja, tiempo, viejo } from './integracion.js';
 import { bps, setupEquipos } from './equipos.js';
 import { MOTIVOS_CAIDA, contarMotivos, motivoDe, pasaMotivo, textoMotivo } from './causas.js';
+import * as K from './caidas.js';
 
 const SONDEO_MS = 60 * 1000; // la OLT se lee cada uno o dos minutos
 const PAGINA = 120; // ONT que se dibujan de una vez
 const CLAVE_PESTANA = 'ftth.olt.pestana';
-const PESTANAS = [['resumen', 'Resumen'], ['equipos', 'Equipos'], ['puertos', 'Puertos PON'], ['onts', 'ONT'], ['cajas', 'Cajas']];
+const CAIDAS_MS = 30 * 1000; // la pestaña «Caídas» se refresca sola mientras está a la vista
+const PESTANAS = [['resumen', 'Resumen'], ['caidas', 'Caídas'], ['equipos', 'Equipos'], ['puertos', 'Puertos PON'], ['onts', 'ONT'], ['cajas', 'Cajas']];
 const RANGOS = [[24, '24 h'], [168, '7 días'], [720, '30 días']];
 const MOTIVO = { fibra: 'sin luz', energia: 'sin energía', otra: 'sin señal' };
 const NIVEL_ONT = { bien: 'buena', atencion: 'justa', critica: 'al límite', alta: 'alta: puede saturar', caida: 'sin señal', 'sin-dato': 'sin lectura' };
@@ -134,6 +136,10 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
   let pidiendo = false;
   let turno = 0; // para descartar respuestas que llegan tarde
   let sondeo = null;
+  let sondeoCaidas = null;
+  // La pestaña «Caídas» (/api/olt/caidas): lo leído, de qué red y lapso, y lo que había en el refresco anterior.
+  let caidas = { datos: null, de: null, horas: 24, error: null, pidiendo: false, cuando: 0, antes: null, nuevas: new Set(), resaltar: 0 };
+  let filtroCaidas = { vista: 'ahora', motivo: '', largas: false, texto: '', orden: 'reciente', pon: '', sn: '' };
   let repeticion = null; // un pedido más, a los pocos segundos de cargar o actualizar una OLT que se lee directo
   let volverA = null; // a dónde vuelve el foco al cerrar
   let horas = 24; // el lapso de las curvas
@@ -250,6 +256,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
       localStorage.setItem(CLAVE_PESTANA, nueva);
     } catch { /* sin almacenamiento */ }
     textoCopia = null;
+    if (nueva === 'caidas' && Date.now() - caidas.cuando > 20000) pedirCaidas();
     pintar();
     cuerpo.scrollTop = 0;
     if (foco) cab.querySelector(`[data-pestana="${nueva}"]`)?.focus();
@@ -314,6 +321,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
       puertos: datos.pon.length, onts: datos.resumen.onts,
     } : {};
     if (datos && datosDe === redVista && datos.equipos?.length > 1) cuentas.equipos = datos.equipos.length;
+    if (caidas.datos && caidas.de === redVista) cuentas.caidas = caidas.datos.cuentas.ahora;
     const totalCajas = senal.cajas().resumenes.size;
     // La cabecera se rehace con cada lectura: el foco queda en el mismo control.
     const conFoco = cab.contains(document.activeElement) ? document.activeElement : null;
@@ -356,9 +364,12 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     ontAbierta = null;
     ponAbierto = null;
     filtro = { ...filtro, pon: '', grupo: null, mostradas: PAGINA };
+    caidas = { ...caidas, datos: null, de: null, error: null, cuando: 0, antes: null, nuevas: new Set() };
+    filtroCaidas = { ...filtroCaidas, pon: '', sn: '' };
     equiposUI.cerrar();
     pintar();
     pedir();
+    if (pestana === 'caidas') pedirCaidas();
   }
 
   // --------------------------------------------------------------- cuerpo
@@ -372,6 +383,11 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     }
     const arriba = conservar ? cuerpo.scrollTop : 0;
     // Mientras se escribe en el buscador, una lectura nueva rehace solo la lista.
+    if (conservar && pestana === 'caidas' && filtroCaidas.vista === 'ahora' && cuerpo.querySelector('.olt-lista-caidas') && caidas.datos && caidas.de === redVista) {
+      pintarCabecera();
+      pintarListaCaidas();
+      return;
+    }
     if (conservar && pestana === 'onts' && cuerpo.querySelector('.olt-lista-onts') && datos?.onts) {
       pintarCabecera();
       pintarFiltros();
@@ -390,6 +406,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     else if (pestana === 'equipos') partes.push(...equiposUI.pintar());
     else if (!datos.configurada?.panel) partes.push(...sinPanel());
     else if (!datos.onts) partes.push(h('p.olt-vacio', { text: 'No se pudo leer la OLT. Probá «Actualizar» en un momento.' }));
+    else if (pestana === 'caidas') partes.push(...pintarCaidas());
     else if (pestana === 'resumen') partes.push(...pintarResumen());
     else if (pestana === 'puertos') partes.push(...pintarPuertos());
     else partes.push(...pintarOnts());
@@ -402,6 +419,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
       pintarFiltros();
       pintarLista();
     }
+    if (pestana === 'caidas') pintarListaCaidas();
     cuerpo.scrollTop = arriba;
     if (lugar >= 0) {
       const mismo = cuerpo.querySelectorAll(enfocables)[lugar];
@@ -813,6 +831,195 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     f.r.nivel === 'caida' ? 'sin señal' : f.r.promedio === null ? null : `${dbTexto(f.r.promedio)} dBm${f.r.enLinea > 1 ? ` (peor ${dbTexto(f.r.peor)})` : ''}`,
     f.r.conLectura ? `${f.r.enLinea} de ${f.r.conLectura} en línea` : null].filter(Boolean).join(' · ');
 
+  // --------------------------------------------------------------- caídas
+
+  function pedirCaidas() {
+    if (!redVista || caidas.pidiendo) return;
+    const redId = redVista;
+    const horas = caidas.horas;
+    caidas.pidiendo = true;
+    api(`api/olt/caidas?red=${redId}&horas=${horas}`, { espera: 60000 }).then((res) => {
+      if (redVista !== redId) return;
+      if (!Array.isArray(res?.ahora)) throw new Error('El servidor no entrega las caídas (¿traza sin actualizar?).');
+      // Lo que no estaba en el refresco anterior se resalta un par de minutos.
+      const nuevas = caidas.de === redId ? K.nuevas(res.ahora, caidas.antes) : new Set();
+      caidas = { ...caidas, datos: res, de: redId, error: null, cuando: Date.now(), antes: new Set(res.ahora.map((c) => c.sn)),
+        nuevas: nuevas.size ? nuevas : caidas.nuevas, resaltar: nuevas.size ? Date.now() + 2 * 60 * 1000 : caidas.resaltar };
+    }).catch((err) => {
+      if (redVista === redId) caidas = { ...caidas, error: err.message, cuando: Date.now() };
+    }).finally(() => {
+      caidas.pidiendo = false;
+      if (abierta() && pestana === 'caidas') pintar({ conservar: true });
+      else if (abierta()) pintarCabecera();
+    });
+  }
+
+  function cambiarCaidas(cambios, { pedirOtraVez = false } = {}) {
+    filtroCaidas = { ...filtroCaidas, ...cambios };
+    if (pedirOtraVez) pedirCaidas();
+    pintar({ conservar: false });
+  }
+
+  // Del corte a la ONT en la pestaña «ONT», abierta, con su historia.
+  function verOntDeCorte(sn) {
+    const o = datos?.onts?.find((x) => x.sn === sn);
+    irAOnts({ texto: sn });
+    if (o) {
+      ontAbierta = o.clave;
+      pintarLista();
+    }
+  }
+
+  function pintarCaidas() {
+    const listos = caidas.datos && caidas.de === redVista;
+    if (!listos) return [caidas.error ? h('p.olt-aviso.alerta', { text: caidas.error }) : h('p.olt-vacio', { text: 'Leyendo las caídas…' })];
+    const d = caidas.datos;
+    const VISTAS = [['ahora', 'Ahora', d.cuentas.ahora], ['bitacora', 'Bitácora', null], ['reincidentes', 'Reincidentes', d.cuentas.reincidentes]];
+    const vistas = h('div.olt-chips.olt-vistas', { role: 'group', 'aria-label': 'Qué ver de las caídas' }, ...VISTAS.map(([k, texto, n]) => {
+      const b = boton('', () => cambiarCaidas({ vista: k, sn: k === 'bitacora' ? filtroCaidas.sn : '' }), { 'aria-pressed': String(filtroCaidas.vista === k), 'data-vista': k });
+      b.append(...[texto, n ? h('span.olt-cuenta', { text: n }) : null].filter(Boolean));
+      return b;
+    }));
+    // La bitácora sale de las OLT que traza lee por su cuenta; las del panel muestran lo caído, todavía sin bitácora.
+    const directa = (datos?.equipos ?? []).some((e) => e.origen === 'directa');
+    const avisos = [caidas.error ? h('p.olt-aviso.alerta', { text: `No se pudo actualizar: ${caidas.error}` }) : null,
+      datos?.equipos?.length && !directa ? h('p.olt-nota', { text: 'Esta red se lee del panel de la OLT: las caídas de ahora están en la pestaña «ONT»; la bitácora corte por corte sale de las OLT que traza lee por su cuenta.' }) : null];
+    const partes = filtroCaidas.vista === 'bitacora' ? pintarBitacora(d) : filtroCaidas.vista === 'reincidentes' ? pintarReincidentes(d) : pintarAhora(d);
+    return [h('div.olt-caidas', {}, vistas, ...avisos.filter(Boolean), ...partes)];
+  }
+
+  function chipsDeMotivo(n, total, onElegir) {
+    return h('div.olt-chips.olt-chips-motivo', { role: 'group', 'aria-label': 'Por qué cayeron' },
+      ...[['', 'Todas', total], ...MOTIVOS_CAIDA.map(([k, t]) => [k, t, n[k]])].map(([k, texto, cuantas]) => {
+        const b = boton('', () => onElegir(k), { 'aria-pressed': String(filtroCaidas.motivo === k), 'data-motivo': k || 'todas' });
+        b.append(texto, h('span.olt-cuenta', { text: cuantas ?? 0 }));
+        return b;
+      }));
+  }
+
+  // El buscador se conserva entre refrescos: rehacerlo le sacaría el foco a quien escribe.
+  const buscarCaidas = h('label.olt-buscar', {}, h('span.sr-only', { text: 'Buscar una caída por nombre, dirección, contrato, serie o puerto' }),
+    h('input', { type: 'search', placeholder: 'Nombre, dirección, contrato, serie o puerto', autocomplete: 'off', spellcheck: 'false',
+      oninput: (e) => {
+        filtroCaidas = { ...filtroCaidas, texto: e.target.value };
+        pintarListaCaidas();
+      } }));
+
+  function pintarAhora(d) {
+    const n = K.cuentas(d.ahora);
+    const grupos = d.grupos.length ? h('section.olt-bloque', {}, h('h3', { text: 'Cayeron juntas' }),
+      h('ul.olt-novedades', {}, ...d.grupos.map((g) => h('li.olt-novedad.nivel-caida', {},
+        h('p.olt-novedad-texto', {}, `PON ${g.interfaz}: ${plural(g.cantidad, 'ONT', 'ONT')} ${textoMotivo(g.motivo)}`,
+          h('small', { text: ` · desde las ${hora(Date.parse(g.desde))} (${haceCuanto(g.desde)})` })),
+        h('div.olt-novedad-botones', {}, boton(filtroCaidas.pon === g.interfaz ? 'Ver todas' : 'Ver solo esas',
+          () => cambiarCaidas({ pon: filtroCaidas.pon === g.interfaz ? '' : g.interfaz }))))))) : null;
+    const campo = buscarCaidas.querySelector('input');
+    if (campo.value !== filtroCaidas.texto) campo.value = filtroCaidas.texto;
+    const filtros = h('div.olt-filtros', {},
+      buscarCaidas,
+      chipsDeMotivo(n, n.todas, (k) => cambiarCaidas({ motivo: k })),
+      h('div.olt-selectores', {},
+        h('label', {}, h('span', { text: 'Orden' }), h('select', { class: 'olt-sel-orden-caidas', onchange: (e) => cambiarCaidas({ orden: e.target.value }) },
+          ...[['reciente', 'Lo último que cayó primero'], ['puerto', 'Por puerto'], ['duracion', 'Lo que lleva más tiempo primero']]
+            .map(([v, t]) => h('option', { value: v, selected: v === filtroCaidas.orden, text: t })))),
+        n.largas ? h('label.olt-check', {}, h('input', { type: 'checkbox', checked: filtroCaidas.largas, onchange: (e) => cambiarCaidas({ largas: e.target.checked }) }),
+          h('span', { text: `Incluir las caídas hace más de 3 días (${n.largas})` })) : null,
+        boton('Copiar la lista', () => {
+          const lista = K.ordenar(K.filtrar(d.ahora, filtroCaidas), filtroCaidas.orden);
+          copiar(lista.map((c) => K.lineaCopia(c)).join('\n'));
+        })),
+      filtroCaidas.pon ? h('p.olt-grupo', {}, h('span', { text: `Solo el PON ${filtroCaidas.pon}` }), boton('Ver todas', () => cambiarCaidas({ pon: '' }), { class: 'enlace' })) : null);
+    return [grupos, filtros, textoCopia !== null ? h('textarea.olt-copia', { readonly: true, rows: '6', 'aria-label': 'La lista, para copiar' }, textoCopia) : null,
+      h('p.olt-cuantas.olt-cuantas-caidas', { 'aria-live': 'polite' }), h('ul.olt-lista.olt-lista-caidas')].filter(Boolean);
+  }
+
+  function filaCaida(c) {
+    const ahora = Date.now();
+    const lleva = (ahora - Date.parse(c.inicio)) / 1000;
+    const linea = [c.contrato !== null && c.contrato !== undefined ? `#${c.contrato}` : null, c.direccion,
+      `${c.interfaz ?? '?'}:${c.ont_id ?? '?'}`, c.nap,
+      `desde ${lleva > 20 * 3600 ? fechaHora(Date.parse(c.inicio)) : hora(Date.parse(c.inicio))}`,
+      c.cortes_24h > 1 ? `${c.cortes_24h} cortes en 24 h` : null,
+      c.origen === 'inicial' ? 'ya estaba caída al empezar a mirar' : c.origen === 'olt' ? 'reinicio de la OLT' : null].filter(Boolean).join(' · ');
+    const nueva = caidas.nuevas.has(c.sn) && ahora < caidas.resaltar;
+    return h(`li.nivel-caida.motivo-${c.motivo}${nueva ? '.olt-nueva' : ''}`, { 'data-sn': c.sn },
+      h('button.olt-fila', { type: 'button', onclick: () => verOntDeCorte(c.sn), title: 'Ver la ONT y su historia' },
+        h('span.olt-punto', { 'aria-hidden': 'true' }),
+        h('span.olt-fila-nombre', { text: c.nombre }),
+        h('span.olt-fila-valor', { text: `${textoMotivo(c.motivo)} · ${K.duracion(lleva)}` }),
+        h('span.olt-fila-linea', { text: linea })));
+  }
+
+  function pintarListaCaidas() {
+    const ul = cuerpo.querySelector('.olt-lista-caidas');
+    if (!ul || !caidas.datos) return;
+    const d = caidas.datos;
+    const lista = K.ordenar(K.filtrar(d.ahora, filtroCaidas), filtroCaidas.orden);
+    ul.replaceChildren(...lista.map(filaCaida));
+    const cuantas = cuerpo.querySelector('.olt-cuantas-caidas');
+    if (cuantas) {
+      cuantas.textContent = d.ahora.length
+        ? `${plural(lista.length, 'ONT caída', 'ONT caídas')}${lista.length !== d.cuentas.ahora ? ` de ${d.cuentas.ahora}` : ''} · se actualiza sola cada 30 s`
+        : 'Ninguna ONT caída ahora.';
+    }
+    if (d.ahora.length && !lista.length) ul.replaceChildren(h('p.olt-vacio', { text: 'Ninguna caída con eso. Probá con otra palabra o quitá un filtro.' }));
+  }
+
+  function pintarBitacora(d) {
+    const todos = d.bitacora.cortes.filter((c) => !filtroCaidas.sn || c.sn === filtroCaidas.sn);
+    const n = { fibra: 0, energia: 0, otra: 0 };
+    for (const c of todos) n[c.motivo in n ? c.motivo : 'otra'] += 1;
+    const cortes = todos.filter((c) => !filtroCaidas.motivo || c.motivo === filtroCaidas.motivo);
+    const linea = (c) => {
+      const inicio = Date.parse(c.inicio);
+      return [`${fechaHora(inicio)} → ${c.fin ? (Date.parse(c.fin) - inicio > 20 * HORA ? fechaHora(Date.parse(c.fin)) : hora(Date.parse(c.fin))) : 'sigue'}`,
+        `${c.interfaz ?? '?'}:${c.ont_id ?? '?'}`, c.direccion, c.nap,
+        c.breve ? 'cayó y volvió entre dos lecturas' : null, c.origen === 'olt' ? 'reinicio de la OLT' : null,
+        c.cierre === 'quitada' ? 'la quitaron de la OLT' : null].filter(Boolean).join(' · ');
+    };
+    const copia = () => cortes.map((c) => [fechaHora(Date.parse(c.inicio)), c.fin ? fechaHora(Date.parse(c.fin)) : 'sigue',
+      c.duracion_s === null ? '' : K.duracion(c.duracion_s), textoMotivo(c.motivo), c.nombre, `${c.interfaz}:${c.ont_id}`].join(' · ')).join('\n');
+    return [
+      h('div.olt-filtros', {},
+        h('div.olt-chips', { role: 'group', 'aria-label': 'Lapso' }, ...RANGOS.map(([v, t]) => boton(t, () => {
+          caidas.horas = v;
+          cambiarCaidas({}, { pedirOtraVez: true });
+        }, { 'aria-pressed': String(caidas.horas === v) }))),
+        chipsDeMotivo(n, todos.length, (k) => cambiarCaidas({ motivo: k })),
+        h('div.olt-selectores', {},
+          boton('Copiar', () => copiar(copia())),
+          h('a.boton', { href: `api/olt/caidas.csv?red=${redVista}&horas=${caidas.horas}`, download: '', text: 'Bajar CSV (Excel)' })),
+        filtroCaidas.sn ? h('p.olt-grupo', {}, h('span', { text: `Solo ${todos[0]?.nombre ?? filtroCaidas.sn}` }),
+          boton('Ver todas', () => cambiarCaidas({ sn: '' }), { class: 'enlace' })) : null),
+      textoCopia !== null ? h('textarea.olt-copia', { readonly: true, rows: '6', 'aria-label': 'La lista, para copiar' }, textoCopia) : null,
+      h('p.olt-cuantas', { text: cortes.length ? plural(cortes.length, 'corte', 'cortes') : 'Ningún corte en ese lapso.' }),
+      h('ul.olt-lista.olt-lista-bitacora', {}, ...cortes.map((c) => h(`li.nivel-${c.fin ? 'atencion' : 'caida'}.motivo-${c.motivo}`, {},
+        h('button.olt-fila', { type: 'button', onclick: () => verOntDeCorte(c.sn), title: 'Ver la ONT y su historia' },
+          h('span.olt-punto', { 'aria-hidden': 'true' }),
+          h('span.olt-fila-nombre', { text: c.nombre }),
+          h('span.olt-fila-valor', { text: `${textoMotivo(c.motivo)} · ${c.fin ? K.duracion(c.duracion_s) : 'sigue'}` }),
+          h('span.olt-fila-linea', { text: linea(c) }))))),
+    ].filter(Boolean);
+  }
+
+  function pintarReincidentes(d) {
+    if (!d.reincidentes.length) return [h('p.olt-bien', { text: 'Ninguna ONT se cortó 3 veces en un día ni 6 en una semana.' })];
+    return [
+      h('p.olt-nota', { text: 'Las ONT que se cortaron 3 o más veces en 24 horas, o 6 o más en 7 días (sin contar los reinicios de la OLT). Tocá una para ver sus cortes.' }),
+      h('ul.olt-lista.olt-lista-reincidentes', {}, ...d.reincidentes.map((r) => h(`li.nivel-${r.en_linea ? 'atencion' : 'caida'}`, {},
+        h('button.olt-fila', { type: 'button', onclick: () => {
+          caidas.horas = 168;
+          cambiarCaidas({ vista: 'bitacora', sn: r.sn, motivo: '' }, { pedirOtraVez: true });
+        } },
+        h('span.olt-punto', { 'aria-hidden': 'true' }),
+        h('span.olt-fila-nombre', { text: r.nombre }),
+        h('span.olt-fila-valor', { text: `${r.cortes_24h} en 24 h · ${r.cortes_7d} en 7 días` }),
+        h('span.olt-fila-linea', { text: [`${r.interfaz ?? '?'}:${r.ont_id ?? '?'}`, r.direccion,
+          r.energia ? `${r.energia} sin energía` : null, r.fibra ? `${r.fibra} sin luz` : null, r.otra ? `${r.otra} sin causa` : null,
+          r.en_linea ? 'ahora en línea' : 'ahora caída'].filter(Boolean).join(' · ') }))))),
+    ];
+  }
+
   function pintarCajas() {
     const d = senal.cajas();
     const todas = filasCajas();
@@ -949,6 +1156,11 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     sondeo = setInterval(() => {
       if (abierta() && document.visibilityState === 'visible' && !pidiendo) pedir();
     }, SONDEO_MS);
+    if (pestana === 'caidas' || caidas.de !== redVista) pedirCaidas();
+    clearInterval(sondeoCaidas);
+    sondeoCaidas = setInterval(() => {
+      if (abierta() && document.visibilityState === 'visible' && pestana === 'caidas') pedirCaidas();
+    }, CAIDAS_MS);
     cab.querySelector('.ficha-cerrar')?.focus({ preventScroll: true });
   }
 
@@ -958,6 +1170,8 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     document.body.classList.remove('con-olt');
     clearInterval(sondeo);
     sondeo = null;
+    clearInterval(sondeoCaidas);
+    sondeoCaidas = null;
     clearTimeout(repeticion);
     turno += 1;
     pidiendo = false;

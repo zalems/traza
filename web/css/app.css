@@ -4797,6 +4797,54 @@ button.integ-enlace:active {
   margin-right: 2px;
 }
 
+/* la pestaña «Caídas» */
+.olt-caidas {
+  display: grid;
+  gap: 10px;
+}
+
+.olt-selectores > a.boton {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  padding: 1px 10px;
+  border: 1px solid var(--line-fuerte);
+  border-radius: var(--radius-inner);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .olt-selectores > a.boton:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.olt-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap);
+  font-size: 0.867rem;
+}
+
+/* lo que cayó desde el refresco anterior: se marca un par de minutos */
+.olt-lista-caidas > li.olt-nueva {
+  background: color-mix(in srgb, var(--nivel-caida) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--nivel-caida);
+}
+
+/* el motivo, con su color: sin luz (rojo), sin energía (ámbar), sin causa (gris) */
+.olt-lista-caidas > li.motivo-energia .olt-fila-valor,
+.olt-lista-bitacora > li.motivo-energia .olt-fila-valor {
+  color: var(--nivel-atencion);
+}
+
+.olt-lista-caidas > li.motivo-otra .olt-fila-valor {
+  color: var(--muted);
+}
+
 /* las novedades */
 .olt-novedades,
 .olt-recientes,
