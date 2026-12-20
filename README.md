@@ -1,4 +1,4 @@
-# Plataforma FTTH · kit 0.16.1
+# Plataforma FTTH · kit 0.18.0
 
 Plataforma web para registrar de forma gráfica el despliegue de redes FTTH:
 mapa de fondo, login, las herramientas para cargar la red (postes, cajas,
@@ -419,7 +419,8 @@ sudo /srv/ftth/bin/integraciones quitar ALVATIC                      # desconect
 ```
 
 La red se nombra como en el visor o por su número. traza solo lee: no cambia
-nada en Wispro ni en la OLT. Lee las NAPs, los contratos y los clientes de
+nada en Wispro ni en la OLT (salvo que se le pida pasar las cajas a Wispro,
+ver «Sincronización con Wispro»). Lee las NAPs, los contratos y los clientes de
 Wispro cada 5 minutos como mucho, las ONTs del panel cada minuto y la
 historia de cada ONT cada 5 minutos ("Actualizar", en la ficha, lee todo de
 nuevo). Si el panel tiene varias OLT (por ejemplo la de otra empresa),
@@ -431,6 +432,69 @@ Cualquier usuario de la red ve sus contratos de Wispro (nombres, direcciones,
 ONTs) y puede pedir mediciones en vivo; un usuario que no tiene asignada la
 red no ve nada de ella. Para alojar a varias empresas en una instalación, cada
 una va en su red, con sus usuarios asignados a esa red (ver Usuarios).
+
+#### Sincronización con Wispro (0.18.0)
+
+Una rutina dentro de la API trae solos al mapa los clientes de Wispro y los
+mantiene al día. Se prende red por red:
+
+```bash
+sudo /srv/ftth/bin/integraciones sincronizar CARCARAÑA ahora         # una vuelta ya, y muestra qué hizo
+sudo /srv/ftth/bin/integraciones sincronizar CARCARAÑA on --naps     # la rutina, cada 2 minutos
+sudo /srv/ftth/bin/integraciones sincronizar CARCARAÑA on --cada 60  # más seguido (60 s es lo mínimo)
+sudo /srv/ftth/bin/integraciones sincronizar CARCARAÑA               # cómo está
+sudo /srv/ftth/bin/integraciones sincronizar CARCARAÑA off
+sudo /srv/ftth/bin/integraciones naps-a-wispro CARCARAÑA             # qué cajas faltan en Wispro (no cambia nada)
+sudo /srv/ftth/bin/integraciones naps-a-wispro CARCARAÑA --aplicar --limite 1   # crea una, para mirarla en Wispro
+sudo /srv/ftth/bin/integraciones naps-a-wispro CARCARAÑA --aplicar   # crea las demás
+```
+
+- **Cada vuelta** lee Wispro (cuatro pedidos a su nube) y **no le pide nada
+  a la OLT**: la potencia y si la ONT está en línea salen de la lectura de la
+  OLT que traza ya hace (cada minuto el estado, cada 5 la potencia), por el
+  número de serie que tiene el contrato. Un cliente dado de alta en Wispro
+  aparece en el mapa en menos de `cada_s` (2 minutos) y el visor lo muestra a
+  los 10 segundos.
+- **Altas.** Cada contrato que no tiene su cliente en el mapa se agrega, con
+  su nombre, número de contrato y de abonado, dirección, ONT y caja. Va
+  donde lo ubica Wispro; si Wispro no tiene su ubicación (o está a más de 2
+  km de su caja), al lado de su caja, marcado «ubicación aproximada». Sin
+  ubicación ni caja no se puede poner: queda en la lista de lo que no se hizo.
+  Lo que podría ser un cliente ya dibujado (el mismo nombre cerca, dos veces)
+  no se agrega: se confirma desde la caja, como siempre.
+- **Vínculo y cambios.** Un cliente dibujado que tiene la ONT o el número de
+  contrato de un contrato queda vinculado. A los vinculados la rutina les
+  lleva lo que vino de Wispro (nombre, estado, caja, ONT, dirección, números)
+  y completa lo vacío; lo que se cargó a mano y no vino de Wispro no se toca.
+  Si alguien corrige a mano en traza algo que vino de Wispro (el nombre, el
+  estado, la dirección), desde ahí ese dato es de traza y la rutina no lo
+  pisa. Un cliente que se borra del mapa a mano no se vuelve a agregar.
+  La posición: se mueve con Wispro mientras nadie lo haya movido; si un
+  técnico lo puso en su casa, queda ahí. La ficha del cliente dice su estado
+  «En Wispro» (habilitado, alertado, degradado, deshabilitado o baja).
+- **Bajas.** Un contrato que Wispro ya no tiene queda «baja» en la ficha; no
+  se borra nada. Si de una vez desaparecen muchos (más del 20 % y más de 5),
+  no se marca ninguno: es más probable una lista incompleta de Wispro. Por
+  lo mismo, si Wispro devuelve los contratos sin la lista de clientes o de
+  cajas, esa vuelta no toca nada.
+- **Cajas a Wispro** (`--naps`, o el comando `naps-a-wispro`). Las cajas del
+  mapa que Wispro no tiene se crean en Wispro (nombre, ubicación y bocas;
+  la OLT y el puerto PON se eligen en Wispro, la API no los deja escribir)
+  y quedan vinculadas. Una caja con el mismo nombre en Wispro solo se
+  vincula. Una caja que tiene a menos de 150 m una NAP de Wispro de otro
+  nombre no se crea (podría ser la misma): se vincula a mano desde su ficha.
+  Tampoco las cajas «proyectado» o «baja», ni las que repiten el nombre de
+  otra. Si Wispro deja de listar una NAP que ya estaba vinculada, no se crea
+  ninguna hasta aclararlo (así no se duplican). Una caja que Wispro rechaza
+  queda en la lista de lo que no se hizo y no frena a las demás. La rutina
+  crea hasta 20 por vuelta, y la API y el comando no crean a la vez (un
+  candado de archivo por red).
+- Lo que hace queda en el historial con el usuario `wispro-sync`. La última
+  vuelta se ve en `GET /api/integracion/sincronizacion?red=N` y en el log del
+  servicio. Si Wispro falla, no se toca nada y se reintenta (cada vez más
+  espaciado, hasta 10 minutos).
+- Si la misma cuenta de Wispro está conectada en otra red, cada red trae solo
+  los contratos de sus cajas.
 
 El tablero de la OLT usa esa misma conexión: muestra la OLT (o las OLT) que
 se indicó para la red, y nunca las de otra red aunque estén en el mismo
