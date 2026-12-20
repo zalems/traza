@@ -100,9 +100,13 @@ class WisproFalso:
                 if isinstance(campos, dict) and campos.get("name") in falso.rechazar:
                     return self._responder(200, {"status": 422, "message": "Invalid record",
                                                  "errors": {"name": ["ya está en uso"]}})
-                if not isinstance(campos, dict) or not campos.get("name"):
-                    return self._responder(200, {"status": 400, "message": "Invalid record",
-                                                 "errors": {"name": ["no puede estar en blanco"]}})
+                # Como el Wispro real (20-12-2026): name, latitude y longitude obligatorios, capacity > 0.
+                campos_ok = campos if isinstance(campos, dict) else {}
+                errores = {k: ["blank"] for k in ("longitude", "latitude", "name") if not campos_ok.get(k)}
+                if not (isinstance(campos_ok.get("capacity"), int) and campos_ok["capacity"] > 0):
+                    errores["capacity"] = ["greater_than"]
+                if errores:
+                    return self._responder(200, {"status": 400, "meta": {}, "message": "Invalid record", "errors": errores})
                 falso._n += 1
                 nap = {"id": U(5000 + falso._n), "public_id": 100 + falso._n, "name": campos["name"],
                        "details": campos.get("details"), "capacity": campos.get("capacity"), "olt_id": None,
@@ -401,6 +405,8 @@ class SincronizacionTest(unittest.TestCase):
         self.assertAlmostEqual(float(c02["latitude"]), LAT0 + 0.02, places=6)
         self.assertAlmostEqual(float(c02["longitude"]), LON0 + 0.02, places=6)
         self.assertIn("traza", c02["details"])
+        c04 = next(c for c in self.w.creadas if c["name"] == "C04")
+        self.assertEqual(c04["capacity"], api.CAPACIDAD_NAP)  # sin bocas cargadas en traza: Wispro exige > 0
         datos = {r["nombre"]: api.datos_de(r) for r in self.store.naps_red(red)}
         self.assertEqual(datos["C01"]["wispro_nap"], U(1))  # vinculada por el nombre
         self.assertTrue(api.UUID.fullmatch(datos["C02"]["wispro_nap"]))
@@ -580,6 +586,7 @@ class SincronizacionTest(unittest.TestCase):
         self.assertIn("cajas que Wispro no aceptó crear", {o["motivo"] for o in res["omitidos"]})
         rechazo = next(o for o in res["omitidos"] if o["motivo"] == "cajas que Wispro no aceptó crear")
         self.assertIn("name: ya está en uso", rechazo["ejemplos"][0])  # dice qué campo
+        self.assertEqual(self.w.posts, 2)  # «ya está en uso» no se reintenta dentro de «nap»
         rutina = api.Sincronizador(self.integ, self.store)
         rutina.vuelta(0.0, [red])
         self.assertEqual(rutina.fallas[red], 0)

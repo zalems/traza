@@ -5,6 +5,9 @@
 - Cuando Wispro rechaza algo, el mensaje dice qué campo ("capacity: blank" en vez de
   "blank"). Al crear una NAP, si Wispro rechaza los dos formatos, se muestran las dos
   respuestas (antes solo la segunda, que escondía lo que faltaba).
+- **Crear NAPs en el Wispro real:** Wispro exige `capacity` mayor que 0. Las cajas
+  sin bocas cargadas en traza van con 16 (se corrige después en Wispro o en traza).
+  El reintento con los campos dentro de «nap» se hace solo si Wispro no vio el nombre.
 
 ## 0.18.0 · 20/12/2026
 
