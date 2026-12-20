@@ -5850,6 +5850,7 @@ MUESTREO_S = 300  # cada cuánto se anota
 GUARDA_FINA_DIAS = 8  # las anotaciones de cada pocos minutos; después queda una por hora
 GUARDA_DIAS = 400  # y nada más viejo que esto
 HORAS_HISTORIA = (24, 168, 720)  # lo que se puede pedir: un día, una semana, un mes
+VUELTA_ENCENDIDA_S = 2 ** 32 // 100  # sysUpTime (centésimas, 32 bits) vuelve a 0 a los ~497 días
 TOLERANCIA_RELOJ_S = 120  # cuánto se le perdona al reloj de la OLT respecto del del servidor
 REINCIDE_24H, REINCIDE_7D = 3, 6  # cortes para ser reincidente
 LARGA_DIAS = 3  # una caída de más de 3 días ya no es «de ahora» (bajas sin desautorizar, apagadas)
@@ -5885,7 +5886,7 @@ class HistoriaOlt:
             # Las caídas, corte por corte (0.17.0): la última foto de cada ONT de una OLT que se lee directo,
             # cada corte con su inicio, su fin y su motivo, y la lista de lo que abrió y cerró (lo que lee el bot).
             """CREATE TABLE IF NOT EXISTS cortes_foto (
-                 red INTEGER NOT NULL, sn TEXT NOT NULL, olt TEXT NOT NULL, pon TEXT, ont_id INTEGER,
+                 red INTEGER NOT NULL, sn TEXT NOT NULL, olt TEXT NOT NULL, eq TEXT NOT NULL, pon TEXT, ont_id INTEGER,
                  en_linea INTEGER NOT NULL, caida_t INTEGER, t INTEGER NOT NULL, PRIMARY KEY (red, sn)) WITHOUT ROWID""",
             """CREATE TABLE IF NOT EXISTS cortes (
                  id INTEGER PRIMARY KEY, red INTEGER NOT NULL, olt TEXT NOT NULL, sn TEXT NOT NULL, pon TEXT,
@@ -5982,33 +5983,37 @@ class HistoriaOlt:
         return {"muestras": len(grupos), "eventos": len(eventos)}
 
     # --- las caídas, corte por corte (0.17.0)
-    def registrar_cortes(self, red_id: int, olt: str, onts: list, t: int, encendida_s=None) -> dict:
+    def registrar_cortes(self, red_id: int, olt: str, onts: list, t: int, encendida_s=None, olt_id: str = None) -> dict:
         """Compara una lectura de las ONT de una OLT (como las da medidas_directas) con
         la anterior y anota los cortes: cuándo empezó cada uno (la hora de caída de la
         OLT si es creíble; si no, la de la lectura), cuándo terminó y por qué. Ve también
         los cortes breves que empiezan y terminan entre dos lecturas (la OLT anotó una
         caída nueva y la ONT sigue en línea). Si la OLT se reinició (su tiempo encendida
         bajó), lo que cae en esa pasada va con origen 'olt' y sin aviso. Una lectura sin
-        ONT no toca nada. Devuelve cuántos cortes abrió y cerró."""
+        ONT no toca nada. Cada OLT se distingue por su id de equipo (olt_id; sin él, por
+        el nombre): dos con el mismo nombre no se pisan. Devuelve cuántos cortes abrió y cerró."""
         onts = [m for m in onts if m.get("sn")]
         if not onts:
             return {"abiertos": 0, "cerrados": 0}
         t = int(t)
         tol = TOLERANCIA_RELOJ_S
+        eq = str(olt_id) if olt_id else olt
         abiertos_n = cerrados_n = 0
         with self._candado:
             c = self.conn()
             c.execute("BEGIN IMMEDIATE")
             try:
-                previa = c.execute("SELECT encendida_s FROM cortes_olt WHERE red = ? AND olt = ?", (red_id, olt)).fetchone()
-                reinicio = (previa is not None and previa["encendida_s"] is not None and isinstance(encendida_s, int)
-                            and encendida_s < previa["encendida_s"])
+                previa = c.execute("SELECT encendida_s FROM cortes_olt WHERE red = ? AND olt = ?", (red_id, eq)).fetchone()
+                antes = previa["encendida_s"] if previa is not None else None
+                # (sysUpTime es de 32 bits en centésimas: a los ~497 días vuelve a 0 sin que la OLT se reinicie)
+                vuelta = antes is not None and antes > VUELTA_ENCENDIDA_S - 2 * 3600
+                reinicio = antes is not None and isinstance(encendida_s, int) and encendida_s < antes and not vuelta
                 c.execute("INSERT INTO cortes_olt (red, olt, encendida_s, t) VALUES (?, ?, ?, ?) ON CONFLICT (red, olt) "
                           "DO UPDATE SET encendida_s = excluded.encendida_s, t = excluded.t",
-                          (red_id, olt, encendida_s if isinstance(encendida_s, int) else None, t))
-                fotos = {r["sn"]: r for r in c.execute("SELECT * FROM cortes_foto WHERE red = ? AND olt = ?", (red_id, olt))}
-                abiertos = {r["sn"]: r["id"] for r in c.execute(
-                    "SELECT id, sn FROM cortes WHERE red = ? AND olt = ? AND fin IS NULL", (red_id, olt))}
+                          (red_id, eq, encendida_s if isinstance(encendida_s, int) else None, t))
+                # Las fotos y los cortes abiertos de toda la red: una ONT que pasa a otra OLT sigue siendo la misma.
+                fotos = {r["sn"]: r for r in c.execute("SELECT * FROM cortes_foto WHERE red = ?", (red_id,))}
+                abiertos = {r["sn"]: r["id"] for r in c.execute("SELECT id, sn FROM cortes WHERE red = ? AND fin IS NULL", (red_id,))}
                 origen, aviso = ("olt", 0) if reinicio else ("lectura", 1)
 
                 def abrir(m, inicio, causa, de=origen, av=aviso, breve=0, fin=None):
@@ -6057,12 +6062,12 @@ class HistoriaOlt:
                         inicio = caida if nueva else t
                         cerrar(sn, inicio)
                         abrir(m, inicio, causa)
-                    c.execute("INSERT INTO cortes_foto (red, sn, olt, pon, ont_id, en_linea, caida_t, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-                              "ON CONFLICT (red, sn) DO UPDATE SET olt = excluded.olt, pon = excluded.pon, ont_id = excluded.ont_id, "
-                              "en_linea = excluded.en_linea, caida_t = excluded.caida_t, t = excluded.t",
-                              (red_id, sn, olt, m.get("interfaz"), m.get("ont_id"), 1 if en else 0, caida, t))
-                # Las que ya no están en la OLT (desautorizadas): su corte se cierra y su foto se borra.
-                for sn in fotos:
+                    c.execute("INSERT INTO cortes_foto (red, sn, olt, eq, pon, ont_id, en_linea, caida_t, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                              "ON CONFLICT (red, sn) DO UPDATE SET olt = excluded.olt, eq = excluded.eq, pon = excluded.pon, "
+                              "ont_id = excluded.ont_id, en_linea = excluded.en_linea, caida_t = excluded.caida_t, t = excluded.t",
+                              (red_id, sn, olt, eq, m.get("interfaz"), m.get("ont_id"), 1 if en else 0, caida, t))
+                # Las que ya no están en esta OLT (desautorizadas): su corte se cierra y su foto se borra.
+                for sn in [sn for sn, f in fotos.items() if f["eq"] == eq]:
                     cerrar(sn, t, "quitada")
                     c.execute("DELETE FROM cortes_foto WHERE red = ? AND sn = ?", (red_id, sn))
                 c.execute("COMMIT")
@@ -6083,9 +6088,11 @@ class HistoriaOlt:
         """Lo que abrió y cerró después del cursor `desde` (para el bot de técnicos).
         Sin cursor: solo el cursor de ahora (no repasa la historia)."""
         c = self.conn()
+        ultimo = c.execute("SELECT MAX(id) AS n FROM cortes_log").fetchone()["n"] or 0
         if desde is None:
-            r = c.execute("SELECT MAX(id) AS n FROM cortes_log").fetchone()
-            return {"cursor": r["n"] or 0, "cambios": []}
+            return {"cursor": ultimo, "cambios": []}
+        if int(desde) > ultimo:  # la base se rehízo: el cursor del bot ya no vale
+            return {"cursor": ultimo, "cambios": [], "reiniciar": True}
         filas = c.execute("SELECT l.id AS cambio, l.tipo, l.t, k.* FROM cortes_log l JOIN cortes k ON k.id = l.corte_id "
                           "WHERE l.red = ? AND l.id > ? ORDER BY l.id LIMIT ?", (red_id, int(desde), limite)).fetchall()
         cursor = filas[-1]["cambio"] if filas else int(desde)
@@ -6265,7 +6272,7 @@ def registrador_de_cortes(historia):
         if not lectura.get("con_onts") or not lectura.get("onts"):
             return
         historia.registrar_cortes(eq["red"], eq["nombre"], medidas_directas(lectura, eq["nombre"]), int(time.time()),
-                                  (lectura.get("sistema") or {}).get("encendida_s"))
+                                  (lectura.get("sistema") or {}).get("encendida_s"), olt_id=eq["id"])
     return registrar
 
 
@@ -6330,7 +6337,7 @@ def caidas_csv(cortes: list) -> bytes:
 
     def celda(v):
         v = "" if v is None else str(v)
-        if v[:1] in ("=", "+", "-", "@"):
+        if v[:1] in ("=", "+", "-", "@", "\t", "\r"):
             v = "'" + v  # que Excel no lo tome como fórmula
         return '"' + v.replace('"', '""') + '"' if any(ch in v for ch in ';"\n\r') else v
 

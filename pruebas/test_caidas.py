@@ -136,6 +136,35 @@ class DetectorTest(unittest.TestCase):
         self.pasar([ont("B", ont_id=1)], T0 + 120)
         self.assertIsNone(self.cortes()[-1]["fin"])
 
+    def test_dos_olt_con_el_mismo_nombre(self):
+        # Se distinguen por su id de equipo, no por el nombre: no se cierran ni reabren las de la otra.
+        for k in range(3):
+            self.h.registrar_cortes(1, "OLT", [ont("A", False, T0 - 60, "LOS", olt="OLT")], T0 + 60 * k, 10 ** 6, olt_id="aaa")
+            self.h.registrar_cortes(1, "OLT", [ont("B", olt="OLT")], T0 + 60 * k + 1, 10 ** 6, olt_id="bbb")
+        (c,) = self.cortes()
+        self.assertEqual((c["sn"], c["fin"]), ("A", None))
+        self.assertEqual(len(self.log()), 1)
+
+    def test_ont_que_pasa_a_otra_olt(self):
+        self.h.registrar_cortes(1, "Norte", [ont("A", False, T0 - 60, "LOS", olt="Norte")], T0, 10 ** 6, olt_id="n")
+        # Aparece en la otra OLT, en línea: su corte abierto se cierra (no queda colgado para siempre).
+        self.h.registrar_cortes(1, "Sur", [ont("A", olt="Sur")], T0 + 60, 10 ** 6, olt_id="s")
+        self.h.registrar_cortes(1, "Norte", [ont("Z", olt="Norte")], T0 + 61, 10 ** 6, olt_id="n")
+        (c,) = self.cortes()
+        self.assertEqual(c["fin"], T0 + 60)
+        self.assertEqual(self.h.abiertos(1), [])
+
+    def test_el_contador_de_encendida_da_la_vuelta(self):
+        # sysUpTime es de 32 bits en centésimas: a los ~497 días vuelve a 0. Eso no es un reinicio.
+        self.pasar([ont("A")], T0, encendida=2 ** 32 // 100 - 30)
+        self.pasar([ont("A", False, T0 + 50, "LOS")], T0 + 60, encendida=30)
+        self.assertEqual((self.cortes()[0]["origen"], self.cortes()[0]["aviso"]), ("lectura", 1))
+
+    def test_cursor_mas_grande_que_la_base(self):
+        # Si la base se rehízo, un cursor viejo no deja al bot sin novedades para siempre: se le pide reiniciarlo.
+        r = self.h.cambios(1, 999)
+        self.assertEqual((r["cursor"], r["cambios"], r.get("reiniciar")), (0, [], True))
+
     def test_motivos(self):
         self.pasar([ont(s) for s in "ABCD"], T0)
         self.pasar([ont("A", False, T0 + 1, "dying-gasp"), ont("B", False, T0 + 1, "LOFi"),

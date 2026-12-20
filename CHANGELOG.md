@@ -26,12 +26,14 @@ tablas (se crean solas). Vale para las OLT que traza lee por su cuenta
 - **API para el bot:** `GET /api/olt/cambios?red=N&desde=CURSOR` devuelve lo
   que abrió y cerró después del cursor, con cliente y dirección; también
   `/api/olt/caidas` y `/api/olt/caidas.csv`.
-- Probado: 99 pruebas de Python (14 nuevas en `test_caidas.py`: las reglas del
-  detector, reinicio, ONT quitada, poda, y contra la OLT de mentira: caer,
-  volver, corte breve, permisos, CSV, cursor) y 6 de Node (`caidas.test.mjs`
+- Probado: 103 pruebas de Python (18 nuevas en `test_caidas.py`: las reglas del
+  detector, reinicio, ONT quitada o que pasa a otra OLT, dos OLT con el mismo
+  nombre, el contador de encendida que da la vuelta, poda, y contra la OLT de
+  mentira: caer, volver, corte breve, permisos, CSV, cursor) y 6 de Node (`caidas.test.mjs`
   nueva), escritas antes del código. En Chromium, escritorio y teléfono, la
-  pestaña con datos de mentira (30 comprobaciones). Falta ver la lectura de la
-  OLT real.
+  pestaña con datos de mentira (36 comprobaciones). Una revisión aparte encontró
+  4 defectos (dos en el detector, dos en el visor): corregidos, cada uno con su
+  prueba antes. Falta ver la lectura de la OLT real.
 
 ## 0.16.2 · 20/12/2026
 

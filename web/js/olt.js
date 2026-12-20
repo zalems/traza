@@ -383,7 +383,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     }
     const arriba = conservar ? cuerpo.scrollTop : 0;
     // Mientras se escribe en el buscador, una lectura nueva rehace solo la lista.
-    if (conservar && pestana === 'caidas' && filtroCaidas.vista === 'ahora' && cuerpo.querySelector('.olt-lista-caidas') && caidas.datos && caidas.de === redVista) {
+    if (conservar && pestana === 'caidas' && filtroCaidas.vista === 'ahora' && buscarCaidas.contains(document.activeElement) && cuerpo.querySelector('.olt-lista-caidas') && caidas.datos && caidas.de === redVista) {
       pintarCabecera();
       pintarListaCaidas();
       return;
@@ -833,13 +833,19 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
 
   // --------------------------------------------------------------- caídas
 
+  // Un pedido por vez; si se pide otro mientras tanto (otra red, otro lapso), sale al terminar el que está en curso.
   function pedirCaidas() {
-    if (!redVista || caidas.pidiendo) return;
+    if (!redVista) return;
+    if (caidas.pidiendo) {
+      caidas.otraVez = true;
+      return;
+    }
     const redId = redVista;
     const horas = caidas.horas;
     caidas.pidiendo = true;
+    caidas.otraVez = false;
     api(`api/olt/caidas?red=${redId}&horas=${horas}`, { espera: 60000 }).then((res) => {
-      if (redVista !== redId) return;
+      if (redVista !== redId || caidas.horas !== horas) return;
       if (!Array.isArray(res?.ahora)) throw new Error('El servidor no entrega las caídas (¿traza sin actualizar?).');
       // Lo que no estaba en el refresco anterior se resalta un par de minutos.
       const nuevas = caidas.de === redId ? K.nuevas(res.ahora, caidas.antes) : new Set();
@@ -849,6 +855,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
       if (redVista === redId) caidas = { ...caidas, error: err.message, cuando: Date.now() };
     }).finally(() => {
       caidas.pidiendo = false;
+      if (caidas.otraVez && abierta()) pedirCaidas();
       if (abierta() && pestana === 'caidas') pintar({ conservar: true });
       else if (abierta()) pintarCabecera();
     });
