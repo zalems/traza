@@ -2670,7 +2670,8 @@ class Wispro:
             if isinstance(data, dict):
                 errores = data.get("errors")
                 if isinstance(errores, dict):
-                    detalle = "; ".join(str(x) for v in errores.values() for x in (v if isinstance(v, list) else [v]))
+                    # Con el nombre del campo: "capacity: blank" dice qué falta; "blank" solo, no.
+                    detalle = "; ".join(f"{k}: {x}" for k, v in errores.items() for x in (v if isinstance(v, list) else [v]))
                 detalle = detalle or str(data.get("message") or "")
             raise IntegracionError(f"respondió {real}" + (f": {detalle[:200]}" if detalle else ""), real)
         if not isinstance(data, dict):
@@ -2702,7 +2703,12 @@ class Wispro:
         except IntegracionError as err:
             if err.codigo not in (400, 422):
                 raise
-            data = self._pedir(f"{self.url}/naps", "POST", {"nap": campos})
+            try:
+                data = self._pedir(f"{self.url}/naps", "POST", {"nap": campos})
+            except IntegracionError as err2:
+                # Las dos respuestas: la primera (campos sueltos) suele ser la que dice qué falta.
+                raise IntegracionError(f"{err} (con los campos dentro de «nap»: {str(err2).removeprefix('respondió ')})",
+                                       err2.codigo) from None
         nap = data.get("data") if isinstance(data.get("data"), dict) else data
         if not isinstance(nap.get("id"), str) or not UUID.fullmatch(nap["id"]):
             raise IntegracionError("creó la NAP pero no devolvió su id (se va a encontrar por el nombre)")

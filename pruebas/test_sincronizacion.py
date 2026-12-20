@@ -578,6 +578,8 @@ class SincronizacionTest(unittest.TestCase):
         self.assertEqual(res["naps_creadas"], 1)
         self.assertEqual([c["name"] for c in self.w.creadas], ["C04"])
         self.assertIn("cajas que Wispro no aceptó crear", {o["motivo"] for o in res["omitidos"]})
+        rechazo = next(o for o in res["omitidos"] if o["motivo"] == "cajas que Wispro no aceptó crear")
+        self.assertIn("name: ya está en uso", rechazo["ejemplos"][0])  # dice qué campo
         rutina = api.Sincronizador(self.integ, self.store)
         rutina.vuelta(0.0, [red])
         self.assertEqual(rutina.fallas[red], 0)

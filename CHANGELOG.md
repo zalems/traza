@@ -1,5 +1,11 @@
 # Cambios
 
+## 0.18.1 · 20/12/2026
+
+- Cuando Wispro rechaza algo, el mensaje dice qué campo ("capacity: blank" en vez de
+  "blank"). Al crear una NAP, si Wispro rechaza los dos formatos, se muestran las dos
+  respuestas (antes solo la segunda, que escondía lo que faltaba).
+
 ## 0.18.0 · 20/12/2026
 
 Sincronización con Wispro, como servicio: los clientes de Wispro aparecen solos
