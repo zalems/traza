@@ -75,6 +75,9 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   GET    /api/olt/caidas.csv?red=ID[&horas=…]   la bitácora para Excel
   GET    /api/olt/cambios?red=ID[&desde=CURSOR]   para el bot: los cortes que abrieron y cerraron
                                        después del cursor, con el cursor nuevo (sin cursor: solo el cursor)
+  GET    /api/integracion/sincronizacion?red=ID   la rutina que sincroniza con Wispro: {activa, cada_s, naps,
+                                       ultima: {cuando, altas, vinculados, cambios, movidos, bajas, naps_creadas,
+                                       omitidos, error, duracion_s}}
   POST   /api/integracion/nap/medir    {elemento}: potencia en vivo de las ONTs de la NAP, por Wispro
   POST   /api/integracion/cliente/medir  {elemento}
   POST   /api/integracion/nap/importar {elemento, contratos}: agrega al mapa los clientes que faltan
@@ -99,6 +102,8 @@ tanto alguien cambió ese objeto, la respuesta es 409 con el estado actual.
 Uso:
   ftth-api.py serve [--db RUTA] [--port 8901] [--secreto ARCHIVO] [--integraciones ARCHIVO]
   ftth-api.py integraciones ver | wispro RED | panel RED URL [--olt N] | quitar RED [wispro|panel] | probar RED
+                           | sincronizar RED [on|off|ahora] [--cada S] [--naps|--sin-naps]
+                           | naps-a-wispro RED [--aplicar] [--limite N]
 """
 
 import argparse
@@ -946,6 +951,60 @@ class Store:
         self.commit()
         return out
 
+    def aplicar_sincronizacion(self, red_id: int, preparar, usuario: str) -> dict:
+        """Una vuelta de la sincronización con Wispro, en una transacción: preparar()
+        lee la red (dentro de la misma transacción: dos vueltas a la vez no agregan dos
+        veces lo mismo) y devuelve (nuevos, cambios, extra). Cambios: [{id, nombre?,
+        estado?, datos, lonlat?}]. Todo va con una sola versión, y sin nada que hacer
+        no se gasta ninguna."""
+        t = now_iso()
+        self.begin()
+        try:
+            nuevos, cambios, extra = preparar()
+            v = self.next_version() if nuevos or cambios else None
+            for f in nuevos:
+                self._insertar(red_id, f, usuario, t, v, origen="sincronizacion")
+            for c in cambios:
+                row = self.get_element(c["id"])
+                if row is None or row["red_id"] != red_id:
+                    continue
+                lonlat = c.get("lonlat") or [row["lon"], row["lat"]]
+                datos = datos_field({"datos": c["datos"]})
+                self.conn().execute(
+                    "UPDATE elementos SET nombre = ?, estado = ?, lon = ?, lat = ?, datos = ?, modificado = ?, "
+                    "modificado_por = ?, version = ? WHERE id = ?",
+                    (c.get("nombre", row["nombre"]), c.get("estado", row["estado"]), lonlat[0], lonlat[1],
+                     json.dumps(datos, ensure_ascii=False), t, usuario, v, row["id"]))
+                self.log_change(red_id, usuario, "editar", "elementos", row["id"],
+                                {"tipo": row["tipo"], "nombre": row["nombre"], "antes": self.element_feature(row),
+                                 "origen": "sincronizacion"})
+                if [row["lon"], row["lat"]] != lonlat:
+                    self._follow_element(row["id"], lonlat, v, t, usuario)
+            self.commit()
+        except Exception:
+            self.rollback()
+            raise
+        extra["version"] = v if v is not None else self.version()
+        return extra
+
+    def anotar_nap_wispro(self, element_id: int, nap_id: str, usuario: str):
+        """Anota en una caja de traza su NAP de Wispro (la creada o la del mismo nombre)."""
+        self.begin()
+        try:
+            row = self.get_element(element_id)
+            if row is None:
+                self.rollback()
+                return None
+            datos = datos_de(row)
+            if datos.get("wispro_nap") == nap_id:
+                self.rollback()
+                return None
+            datos["wispro_nap"] = nap_id
+            return self._guardar_datos(row, datos, usuario)
+        except Exception:
+            self.rollback()
+            raise
+
     def naps_red(self, red_id: int):
         """Las cajas NAP de una red, para saber cuáles de Wispro ya están en el mapa."""
         return self.conn().execute(
@@ -956,7 +1015,7 @@ class Store:
     def clientes_red(self, red_id: int):
         """Los clientes de una red, para cruzarlos con los contratos de Wispro."""
         return self.conn().execute(
-            "SELECT id, nombre, lon, lat, datos FROM elementos WHERE red_id = ? AND tipo = 'cliente' AND borrado IS NULL",
+            "SELECT id, nombre, estado, lon, lat, datos FROM elementos WHERE red_id = ? AND tipo = 'cliente' AND borrado IS NULL",
             (red_id,),
         ).fetchall()
 
@@ -2315,6 +2374,17 @@ LEJOS_CAJA_M = 2000  # un contrato ubicado más lejos que esto de su caja no se 
 DUDA_CAJA_M = 150  # la NAP de Wispro más cercana a una caja del mapa sin vincular, a menos de esto, podría ser esa caja
 MAX_IMPORTACION = 5000  # elementos que se agregan de una vez al traer una red de Wispro
 ESTADOS_WISPRO = {"enabled": "activo", "alerted": "activo", "degraded": "activo", "disabled": "instalado"}
+# Sincronización con Wispro (ver «sincronización con Wispro», más abajo)
+SINC_S = 120  # s entre vueltas, por defecto
+SINC_MINIMO_S = 60  # y lo mínimo que se acepta
+SINC_ESPERA_MAX_S = 600  # tras fallas seguidas se espera el doble cada vez, hasta esto
+SINC_NAPS_POR_VUELTA = 20  # NAPs que se crean en Wispro en una vuelta de la rutina
+SINC_PAUSA_NAP_S = 0.5  # entre una NAP creada y la siguiente
+SINC_BAJAS_MAX = 0.2  # si de una vez "desaparecen" más contratos que esto (y más de 5), no se marcan
+USUARIO_SINC = "wispro-sync"
+ESTADO_WISPRO_TEXTO = {"enabled": "habilitado", "alerted": "alertado", "degraded": "degradado",
+                       "disabled": "deshabilitado"}
+AL_LADO_M = (12, 18, 24)  # un cliente sin ubicación va a esta distancia de su caja (no encima)
 
 # Las lecturas de Wispro y del panel corren en estos hilos: un pedido del visor las
 # espera un plazo y, si no llegan, responde con lo que tiene; la lectura sigue y
@@ -2487,12 +2557,19 @@ _ABRIDOR = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SinRedi
 
 
 def pedir_json(url: str, cabeceras: dict = None, espera: float = 10, total: float = 20,
-               limite: int = 48 * 1024 * 1024):
-    """GET de un JSON, con `espera` segundos por lectura y `total` para todo el
-    pedido. Devuelve (estado HTTP, datos) o lanza IntegracionError."""
+               limite: int = 48 * 1024 * 1024, metodo: str = "GET", cuerpo=None):
+    """Un pedido que devuelve JSON (GET, o con `cuerpo` un POST/PUT de JSON), con
+    `espera` segundos por lectura y `total` para todo el pedido. Devuelve
+    (estado HTTP, datos) o lanza IntegracionError."""
     fin = time.monotonic() + total
-    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "traza-ftth",
-                                               **(cabeceras or {})})
+    extra = {}
+    data = None
+    if cuerpo is not None:
+        data = json.dumps(cuerpo, ensure_ascii=False).encode("utf-8")
+        extra["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=metodo,
+                                 headers={"Accept": "application/json", "User-Agent": "traza-ftth",
+                                          **extra, **(cabeceras or {})})
     try:
         with _ABRIDOR.open(req, timeout=espera) as res:
             estado = res.status
@@ -2536,8 +2613,11 @@ class Wispro:
 
     def get(self, ruta: str, **params) -> dict:
         consulta = urlencode(params)
-        estado, data = pedir_json(f"{self.url}{ruta}{'?' + consulta if consulta else ''}",
-                                  {"Authorization": self.token}, ESPERA_WISPRO, TOTAL_WISPRO)
+        return self._pedir(f"{self.url}{ruta}{'?' + consulta if consulta else ''}")
+
+    def _pedir(self, url: str, metodo: str = "GET", cuerpo=None) -> dict:
+        estado, data = pedir_json(url, {"Authorization": self.token}, ESPERA_WISPRO, TOTAL_WISPRO,
+                                  metodo=metodo, cuerpo=cuerpo)
         real = data.get("status") if isinstance(data, dict) and isinstance(data.get("status"), int) else estado
         if 401 in (estado, real):
             raise IntegracionError("no aceptó el token", 401)
@@ -2567,6 +2647,22 @@ class Wispro:
                 return out
         log.warning("Wispro %s: más de %d páginas, se leyeron las primeras", ruta, MAX_PAGINAS)
         return out
+
+    def crear_nap(self, campos: dict) -> dict:
+        """Crea una caja NAP en Wispro (POST /naps: name, details, capacity, latitude,
+        longitude) y devuelve la NAP creada. La referencia no dice si los campos van
+        sueltos o dentro de "nap": se prueba sueltos y, si Wispro los rechaza (400 o
+        422: no se creó nada), dentro de "nap"."""
+        try:
+            data = self._pedir(f"{self.url}/naps", "POST", campos)
+        except IntegracionError as err:
+            if err.codigo not in (400, 422):
+                raise
+            data = self._pedir(f"{self.url}/naps", "POST", {"nap": campos})
+        nap = data.get("data") if isinstance(data.get("data"), dict) else data
+        if not isinstance(nap.get("id"), str) or not UUID.fullmatch(nap["id"]):
+            raise IntegracionError("creó la NAP pero no devolvió su id (se va a encontrar por el nombre)")
+        return nap
 
     def total(self, ruta: str):
         """Cuántos hay en una colección, sin traerla."""
@@ -4494,6 +4590,7 @@ class Integraciones:
         self._probando = threading.Lock()  # y una prueba de conexión por vez
         self.despertar = threading.Event()  # para que el lector de las OLT no espere a su turno
         self.tras_lectura = None  # (eq, lectura) -> None: lo llama cada lectura directa buena (el detector de cortes)
+        self._sinc_ultima = {}  # red -> resultado de la última vuelta de la sincronización con Wispro
 
     # --- configuración (se relee sola cuando cambia el archivo)
     def config(self) -> dict:
@@ -4738,16 +4835,30 @@ class Integraciones:
         if w is None:
             return None
 
-        def traer():
-            pedidos = {k: _HILOS_WISPRO.submit(w.todo, f"/{k}") for k in ("naps", "contracts", "clients", "olts")}
-            naps, contratos, clientes = (pedidos[k].result() for k in ("naps", "contracts", "clients"))
-            try:
-                olts = pedidos["olts"].result()
-            except IntegracionError:
-                olts = []
-            return DatosWispro(naps, contratos, clientes, olts)
+        return self._guardado(("wispro", red_id), VIVE_WISPRO, lambda: self._traer_wispro(w), refrescar, respaldo=True)
 
-        return self._guardado(("wispro", red_id), VIVE_WISPRO, traer, refrescar, respaldo=True)
+    @staticmethod
+    def _traer_wispro(w) -> "DatosWispro":
+        pedidos = {k: _HILOS_WISPRO.submit(w.todo, f"/{k}") for k in ("naps", "contracts", "clients", "olts")}
+        naps, contratos, clientes = (pedidos[k].result() for k in ("naps", "contracts", "clients"))
+        try:
+            olts = pedidos["olts"].result()
+        except IntegracionError:
+            olts = []
+        return DatosWispro(naps, contratos, clientes, olts)
+
+    def wispro_fresco(self, red_id: int):
+        """(Wispro, DatosWispro) leídos ahora mismo (sin caché: la sincronización y las
+        escrituras no trabajan sobre algo viejo); queda guardado para el visor. Una
+        falla se lanza (IntegracionError)."""
+        w = self.wispro(red_id)
+        if w is None:
+            raise IntegracionError("la red no está conectada con Wispro")
+        dw = self._traer_wispro(w)
+        with self._candado:
+            self._cache[(self._firma, "wispro", red_id)] = (time.monotonic(), dw)
+            self._fallas.pop((self._firma, "wispro", red_id), None)
+        return w, dw
 
     @staticmethod
     def _leer_panel(p: Panel):
@@ -5633,6 +5744,90 @@ class Integraciones:
         return store.quitar_importados(red_id, ids, usuario, "quitar lo de otra OLT")
 
 
+    # --- sincronización con Wispro (0.18.0)
+    def sincronizacion(self, red_id: int):
+        """La configuración de la rutina de la red ({activo, cada_s, naps}), o None si no corre."""
+        c = self.de_red(red_id).get("wispro")
+        s = c.get("sincronizar") if isinstance(c, dict) else None
+        if self.wispro(red_id) is None or not isinstance(s, dict) or s.get("activo") is not True:
+            return None
+        cada = s.get("cada_s")
+        cada = cada if isinstance(cada, int) and not isinstance(cada, bool) else SINC_S
+        return {"activo": True, "cada_s": max(SINC_MINIMO_S, cada), "naps": s.get("naps") is True}
+
+    def _candado_red(self, red_id: int):
+        with self._candado:
+            return self._candados.setdefault(("sinc", red_id), threading.Lock())
+
+    def ultima_sincronizacion(self, red_id: int):
+        return self._sinc_ultima.get(red_id)
+
+    def sincronizar(self, store, red_id: int, naps=None) -> dict:
+        """Una vuelta de la sincronización de una red. naps=None: lo que diga su
+        configuración. Nunca lanza: una falla queda en "error" y no toca nada."""
+        inicio = time.monotonic()
+        res = {"cuando": now_iso(), "altas": 0, "vinculados": 0, "cambios": 0, "movidos": 0, "bajas": 0,
+               "naps_creadas": 0, "omitidos": [], "error": None}
+        with self._candado_red(red_id):
+            try:
+                w, dw = self.wispro_fresco(red_id)
+                solo = None
+                if self.misma_cuenta(red_id):
+                    solo = {n.get("id") for r in store.naps_red(red_id) for n in [caja_de_wispro(dw, r)[0]] if n}
+
+                def preparar():
+                    plan = plan_sincronizacion(dw, store.naps_red(red_id), store.clientes_red(red_id), solo)
+                    return plan["_nuevos"], plan["_cambios"], {k: v for k, v in plan.items() if not k.startswith("_")}
+
+                res.update(store.aplicar_sincronizacion(red_id, preparar, USUARIO_SINC))
+                cfg = self.sincronizacion(red_id) or {}
+                if naps if naps is not None else cfg.get("naps"):
+                    hechas = self._naps_a_wispro(store, red_id, w, dw, True, SINC_NAPS_POR_VUELTA, SINC_PAUSA_NAP_S)
+                    res["naps_creadas"] = len(hechas["creadas"])
+                    if hechas["dudosas"]:
+                        res["omitidos"].append({"motivo": "cajas con una NAP de Wispro de otro nombre a menos de 150 m: "
+                                                "vincularlas a mano desde su ficha", "cantidad": len(hechas["dudosas"]),
+                                                "ejemplos": [d["nombre"] for d in hechas["dudosas"][:20]]})
+            except IntegracionError as err:
+                res["error"] = f"Wispro {err}"
+            except Exception as err:  # la rutina sigue con las otras redes
+                log.exception("sincronización de la red %s", red_id)
+                res["error"] = f"falla inesperada: {err}"
+        res["duracion_s"] = round(time.monotonic() - inicio, 1)
+        self._sinc_ultima[red_id] = res
+        if res["error"]:
+            log.warning("sincronización de la red %s: %s", red_id, res["error"])
+        elif res["altas"] or res["cambios"] or res["bajas"] or res["naps_creadas"]:
+            log.info("sincronización de la red %s: %d altas, %d cambios, %d bajas, %d NAPs creadas en Wispro",
+                     red_id, res["altas"], res["cambios"], res["bajas"], res["naps_creadas"])
+        return res
+
+    def naps_a_wispro(self, store, red_id: int, aplicar: bool = False, limite=None, pausa: float = SINC_PAUSA_NAP_S) -> dict:
+        """Las cajas de traza que faltan en Wispro; con aplicar, las crea (hasta `limite`)
+        y anota en cada caja su NAP. Una falla de Wispro se lanza (IntegracionError)
+        después de anotar lo que ya se creó."""
+        with self._candado_red(red_id):
+            w, dw = self.wispro_fresco(red_id)
+            return self._naps_a_wispro(store, red_id, w, dw, aplicar, limite, pausa)
+
+    def _naps_a_wispro(self, store, red_id, w, dw, aplicar, limite, pausa) -> dict:
+        plan = plan_naps_a_wispro(dw, store.naps_red(red_id))
+        plan["creadas"] = []
+        if not aplicar:
+            return plan
+        for c in plan["por_nombre"]:
+            store.anotar_nap_wispro(c["id"], c["nap_id"], USUARIO_SINC)
+        for i, c in enumerate(plan["crear"][:limite] if limite is not None else plan["crear"]):
+            if i and pausa:
+                time.sleep(pausa)
+            nap = w.crear_nap(campos_nap(c))
+            store.anotar_nap_wispro(c["id"], nap["id"], USUARIO_SINC)
+            plan["creadas"].append({"id": c["id"], "nombre": c["nombre"], "nap_id": nap["id"]})
+        if plan["creadas"]:
+            self.olvidar(("wispro", red_id))  # la próxima lectura ya las trae
+        return plan
+
+
 def cliente_de_contrato(item: dict, nap_nombre) -> dict:
     """Un cliente de traza con lo que dice su contrato de Wispro."""
     nombre = check_text(item["cliente"] or (f"Contrato #{item['numero']}" if item["numero"] is not None else "Cliente"),
@@ -5805,6 +6000,218 @@ def plan_importacion(dw: DatosWispro, naps_rows, clientes_rows, igual=(), olts=N
         "_igual": con_igual,
         "_clientes": clientes,
     }
+
+
+# ------------------------------------------- sincronización con Wispro (0.18.0)
+#
+# Una rutina (hilo "sincronizador") trae al mapa los clientes de Wispro y los mantiene
+# al día, red por red, si en integraciones.json la red tiene
+#   "wispro": {"token": "…", "sincronizar": {"activo": true, "cada_s": 120, "naps": true}}
+# Solo le pide a Wispro (4 GET a su nube por vuelta): a la OLT no le suma nada. La
+# potencia y el estado de la ONT de cada cliente siguen saliendo de la lectura de la
+# OLT de siempre, por el número de serie que trae el contrato.
+# Con "naps", las cajas de traza que Wispro no tiene se crean en Wispro (POST /naps).
+
+
+
+def lugar_texto(lonlat) -> str:
+    return f"{lonlat[0]:.7f},{lonlat[1]:.7f}"
+
+
+def al_lado(u, clave: str):
+    """Un punto a unos metros de `u` ([lon, lat]), siempre el mismo para la misma clave:
+    los clientes sin ubicación de una caja quedan alrededor de ella, sin taparla."""
+    h = int(hashlib.sha256(clave.encode()).hexdigest()[:8], 16)
+    ang = (h % 360) * math.pi / 180
+    r = AL_LADO_M[(h // 360) % len(AL_LADO_M)]
+    dlat = r * math.cos(ang) / 111320
+    dlon = r * math.sin(ang) / (111320 * max(0.1, math.cos(math.radians(u[1]))))
+    return [round(u[0] + dlon, 7), round(u[1] + dlat, 7)]
+
+
+def lugar_de_contrato(item: dict, nap):
+    """Dónde va el cliente de un contrato: ([lon, lat], aproximada) o (None, None).
+    Su ubicación en Wispro; si no tiene (o está a más de 2 km de su caja, mal
+    cargada), al lado de su caja."""
+    u_nap = ubicacion(nap.get("latitude"), nap.get("longitude")) if nap else None
+    u = item["ubicacion"]
+    if u and not (u_nap and haversine_m(u, u_nap) > LEJOS_CAJA_M):
+        return u, False
+    if u_nap:
+        return al_lado(u_nap, str(item["id"])), True
+    return None, None
+
+
+def plan_sincronizacion(dw: "DatosWispro", naps_rows, clientes_rows, solo_naps=None) -> dict:
+    """Lo que cambia en el mapa en una vuelta: clientes nuevos (_nuevos), cambios en los
+    que ya están (_cambios) y lo que no se pudo hacer (omitidos). Usa el mismo cruce que
+    la ficha de la caja y "Traer de Wispro". A diferencia de "Traer de Wispro", agrega
+    también los contratos sin caja (si tienen ubicación) y los sin ubicación que tienen
+    caja (al lado de ella). Con solo_naps (otra red usa la misma cuenta de Wispro), solo
+    los contratos de esas NAPs.
+    Un cliente vinculado (o encontrado por su ONT o su número de contrato) recibe de
+    Wispro lo que Wispro le había puesto (wispro_llenados) y lo que tiene vacío; su
+    posición, solo si sigue donde la dejó la sincronización (wispro_lugar)."""
+    cruce = Cruce(dw, clientes_rows)
+    filas = {r["id"]: r for r in clientes_rows}
+    nuevos, cambios, motivos = [], [], {}
+    cuenta = Counter()
+
+    def omitir(motivo, item):
+        numero = f" #{item['numero']}" if item["numero"] is not None else ""
+        motivos.setdefault(motivo, []).append(f"{item['cliente'] or 'Sin nombre'}{numero}")
+
+    # Altas
+    for cid, item in cruce.items.items():
+        nap = dw.naps_por_id.get(item["nap"]) if item["nap"] else None
+        en_traza = cruce.en_traza(cid)
+        if en_traza and not en_traza.get("dudosos"):
+            continue
+        if solo_naps is not None and (nap is None or nap.get("id") not in solo_naps):
+            omitir("su caja no es de esta red (la cuenta de Wispro es de varias redes)", item)
+            continue
+        if en_traza and any(not d.get("lejos_m") for d in en_traza["dudosos"]):
+            omitir("podría ser un cliente que ya está en el mapa: se confirma desde su caja", item)
+            continue
+        lugar, aprox = lugar_de_contrato(item, nap)
+        if lugar is None:
+            omitir("no tiene ubicación ni caja en Wispro" if nap is None else
+                   "no tiene ubicación en Wispro y su caja tampoco", item)
+            continue
+        f = cliente_de_contrato(dict(item, ubicacion=lugar), nap.get("name") if nap else None)
+        datos = dict(f["datos"])
+        datos["wispro_estado"] = ESTADO_WISPRO_TEXTO.get(item["estado"], item["estado"] or "")
+        datos["wispro_lugar"] = lugar_texto(lugar)
+        if aprox:
+            datos["ubicacion_aprox"] = "caja"
+        datos["wispro_llenados"] = ",".join([k for k in str(datos.get("wispro_llenados") or "").split(",") if k]
+                                            + ["nombre", "estado"])
+        f["datos"] = datos_field({"datos": datos})
+        nuevos.append(f)
+
+    # Vínculos y cambios
+    for cliente_id, (cid, por) in cruce.de_cliente.items():
+        asignado = cruce.de_contrato.get(cid) or {}
+        if "id" not in asignado or por not in Cruce.FUERTES or cliente_id not in filas:
+            continue  # repetidos o encontrados por algo flojo (nombre, abonado): no se tocan
+        row, item = filas[cliente_id], cruce.items[cid]
+        nap = dw.naps_por_id.get(item["nap"]) if item["nap"] else None
+        datos = datos_de(row)
+        antes = dict(datos)
+        llenados = [k for k in str(datos.get("wispro_llenados") or "").split(",") if k]
+        if str(datos.get("wispro_contrato") or "").lower() != str(cid).lower():
+            datos["wispro_contrato"] = item["id"]
+            cuenta["vinculados"] += 1
+        valores = {"contrato": str(item["numero"]) if item["numero"] is not None else None,
+                   "abonado": str(item["cliente_numero"]) if item["cliente_numero"] is not None else None,
+                   "ont": item["sn"], "direccion": item["direccion"],
+                   "nap_puerto": texto_corto(nap.get("name"), 80) if nap else None}
+        for k, valor in valores.items():
+            if k in llenados:
+                if valor in (None, ""):
+                    datos.pop(k, None)
+                else:
+                    datos[k] = valor
+            elif valor not in (None, "") and datos.get(k) in (None, ""):
+                datos[k] = valor
+                llenados.append(k)
+        datos["wispro_llenados"] = ",".join(dict.fromkeys(llenados))
+        datos["wispro_estado"] = ESTADO_WISPRO_TEXTO.get(item["estado"], item["estado"] or "")
+        cambio = {"id": cliente_id}
+        if "nombre" in llenados and item["cliente"]:
+            nombre = check_text(item["cliente"], "nombre")[:MAX_NOMBRE].strip()
+            if nombre and nombre != row["nombre"]:
+                cambio["nombre"] = nombre
+        if "estado" in llenados:
+            estado = ESTADOS_WISPRO.get(item["estado"], "instalado")
+            if estado != row["estado"]:
+                cambio["estado"] = estado
+        ult = datos.get("wispro_lugar")
+        if ult:
+            lugar, aprox = lugar_de_contrato(item, nap)
+            if lugar is not None and lugar_texto(lugar) != ult and lugar_texto([row["lon"], row["lat"]]) == ult:
+                cambio["lonlat"] = lugar
+                datos["wispro_lugar"] = lugar_texto(lugar)
+                if aprox:
+                    datos["ubicacion_aprox"] = "caja"
+                else:
+                    datos.pop("ubicacion_aprox", None)
+                cuenta["movidos"] += 1
+        datos = datos_field({"datos": datos})
+        if datos != datos_field({"datos": antes}) or len(cambio) > 1:
+            cambio["datos"] = datos
+            cambios.append(cambio)
+
+    # Bajas: clientes vinculados con un contrato que Wispro ya no tiene (no se borran)
+    bajas = []
+    for r in clientes_rows:
+        d = datos_de(r)
+        u = d.get("wispro_contrato")
+        if isinstance(u, str) and UUID.fullmatch(u) and u not in dw.por_id and u.lower() not in dw.por_id \
+                and d.get("wispro_estado") != "baja" and r["id"] not in cruce.de_cliente:
+            bajas.append(r)
+    vinculados = sum(1 for r in clientes_rows if datos_de(r).get("wispro_contrato"))
+    bajas_omitidas = 0
+    if bajas and (not dw.contratos or (len(bajas) > 5 and len(bajas) > SINC_BAJAS_MAX * vinculados)):
+        bajas_omitidas, bajas = len(bajas), []  # ¿Wispro devolvió una lista incompleta? Mejor no tocar.
+    ya = {c["id"]: c for c in cambios}
+    for r in bajas:
+        d = datos_de(r)
+        d["wispro_estado"] = "baja"
+        if r["id"] in ya:
+            ya[r["id"]]["datos"] = datos_field({"datos": d})
+        else:
+            cambios.append({"id": r["id"], "datos": datos_field({"datos": d})})
+
+    omitidos = [{"motivo": m, "cantidad": len(e), "ejemplos": e[:20]} for m, e in motivos.items()]
+    if bajas_omitidas:
+        omitidos.append({"motivo": "contratos que Wispro dejó de mostrar de golpe: no se marcaron como baja",
+                         "cantidad": bajas_omitidas, "ejemplos": []})
+    return {"_nuevos": nuevos, "_cambios": cambios, "altas": len(nuevos), "vinculados": cuenta["vinculados"],
+            "cambios": sum(1 for c in cambios if c["id"] not in {r["id"] for r in bajas}),
+            "movidos": cuenta["movidos"], "bajas": len(bajas), "omitidos": omitidos}
+
+
+def plan_naps_a_wispro(dw: "DatosWispro", naps_rows) -> dict:
+    """Qué cajas de traza faltan en Wispro: las que se crean (crear), las que ya están con
+    el mismo nombre y solo hay que anotar (por_nombre) y las que tienen cerca (a menos de
+    DUDA_CAJA_M) una NAP de Wispro que no es de ninguna caja: podría ser la misma con
+    otro nombre, y se vinculan a mano desde su ficha (dudosas)."""
+    usadas, sueltas, por_nombre, vinculadas = set(), [], [], 0
+    for r in naps_rows:
+        nap, por = caja_de_wispro(dw, r)
+        if nap is None:
+            sueltas.append(r)
+            continue
+        usadas.add(nap.get("id"))
+        if por == "vinculada":
+            vinculadas += 1
+        else:
+            por_nombre.append({"id": r["id"], "nombre": r["nombre"], "nap_id": nap.get("id"), "nap": nap.get("name")})
+    libres = [(n, ubicacion(n.get("latitude"), n.get("longitude"))) for i, n in dw.naps_por_id.items()
+              if isinstance(i, str) and i and i not in usadas]
+    libres = [(n, u) for n, u in libres if u]
+    crear, dudosas = [], []
+    for r in sueltas:
+        aca = [r["lon"], r["lat"]]
+        cerca = min(((haversine_m(aca, u), n) for n, u in libres), key=lambda x: x[0], default=None)
+        if cerca and cerca[0] <= DUDA_CAJA_M:
+            dudosas.append({"id": r["id"], "nombre": r["nombre"], "nap": cerca[1].get("name"),
+                            "distancia_m": round(cerca[0])})
+            continue
+        crear.append({"id": r["id"], "nombre": r["nombre"] or f"NAP {r['id']}", "lon": r["lon"], "lat": r["lat"],
+                      "puertos": datos_de(r).get("puertos")})
+    return {"crear": crear, "por_nombre": por_nombre, "dudosas": dudosas, "vinculadas": vinculadas}
+
+
+def campos_nap(c: dict) -> dict:
+    """Lo que se le manda a Wispro para crear una caja de traza."""
+    campos = {"name": str(c["nombre"])[:80], "details": f"Creada desde traza (elemento {c['id']})",
+              "latitude": f"{c['lat']:.7f}", "longitude": f"{c['lon']:.7f}"}
+    p = numero(c.get("puertos"))
+    if p is not None and p.is_integer() and 0 < p <= 1024:
+        campos["capacity"] = int(p)
+    return campos
 
 
 def olts_field(data: dict, opcional: bool = False):
@@ -6373,6 +6780,41 @@ def anotar_olts(integ, store, historia) -> int:
     return hechas
 
 
+class Sincronizador:
+    """La rutina que sincroniza con Wispro las redes que lo tienen activo: a cada una
+    le toca cada `cada_s` segundos; tras una falla espera el doble cada vez (hasta
+    SINC_ESPERA_MAX_S), así no insiste contra un Wispro caído."""
+
+    def __init__(self, integ, store):
+        self.integ, self.store = integ, store
+        self.proxima, self.fallas = {}, {}
+
+    def correr(self, red_id: int) -> dict:
+        return self.integ.sincronizar(self.store, red_id)
+
+    def espera(self, red_id: int) -> float:
+        cfg = self.integ.sincronizacion(red_id) or {}
+        base = cfg.get("cada_s", SINC_S)
+        return min(SINC_ESPERA_MAX_S, base * 2 ** self.fallas.get(red_id, 0)) if self.fallas.get(red_id) else base
+
+    def vuelta(self, ahora: float, red_ids):
+        for red_id in red_ids:
+            if self.integ.sincronizacion(red_id) is None or ahora < self.proxima.get(red_id, 0):
+                continue
+            res = self.correr(red_id)
+            self.fallas[red_id] = self.fallas.get(red_id, 0) + 1 if res.get("error") else 0
+            self.proxima[red_id] = ahora + self.espera(red_id)
+
+    def hilo(self, parar: threading.Event):
+        while not parar.wait(5):
+            try:
+                self.vuelta(time.monotonic(), [r["id"] for r in self.store.networks()])
+            except Exception:  # noqa: BLE001 - la rutina no tiene que voltear la API
+                log.exception("no se pudo sincronizar con Wispro")
+            finally:
+                self.store.close()
+
+
 def lector_olts(integ, store, parar: threading.Event):
     """El hilo que lee por SNMP las OLT cargadas en traza: mira cada pocos segundos
     a cuáles les toca (o enseguida, si se cargó o se cambió una)."""
@@ -6807,6 +7249,11 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Las integraciones no están disponibles en este servidor.")
         if path == "/api/integracion" and method == "GET":
             return HTTPStatus.OK, integ.estado(self.red_param(q("red")))
+        if path == "/api/integracion/sincronizacion" and method == "GET":
+            red_id = self.red_param(q("red"))
+            cfg = integ.sincronizacion(red_id)
+            return HTTPStatus.OK, {"activa": cfg is not None, "cada_s": (cfg or {}).get("cada_s"),
+                                   "naps": bool((cfg or {}).get("naps")), "ultima": integ.ultima_sincronizacion(red_id)}
         if path == "/api/integracion/importacion" and method == "GET":
             olts = q("olts", None)  # sin olts: las que se eligen solas
             olts = None if olts is None else [o for o in olts.split(",") if o]
@@ -6914,6 +7361,8 @@ def serve(db_path: str, host: str, port: int, secret_path: str = "", integracion
     if Handler.historia is not None:
         threading.Thread(target=muestreo, args=(Handler.integraciones, Handler.store, Handler.historia, parar),
                          name="historial-olt", daemon=True).start()
+    threading.Thread(target=Sincronizador(Handler.integraciones, Handler.store).hilo, args=(parar,),
+                     name="sincronizador", daemon=True).start()
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     log.info("escuchando en http://%s:%d, base %s", host, port, db_path)
@@ -7178,6 +7627,80 @@ def cli_probar(store: Store, ruta: str, args) -> int:
     return falla
 
 
+def cli_sincronizar(store: Store, ruta: str, args) -> int:
+    """sincronizar RED [on|off|ahora] [--cada S] [--naps|--sin-naps]; sin nada, cómo está."""
+    red = elegir_red(store, args.red)
+    data = leer_config(ruta)
+    cfg = data["redes"].get(str(red["id"])) or {}
+    w = cfg.get("wispro")
+    if not isinstance(w, dict) or not w.get("token"):
+        raise SystemExit(f"{red['nombre']} no está conectada con Wispro: primero «integraciones wispro {red['nombre']}».")
+    que = (args.extra or "").strip().lower()
+    if que not in ("", "on", "off", "ahora"):
+        raise SystemExit("Qué hacer: on (prender la rutina), off (apagarla) o ahora (una vuelta ya).")
+    s = w.get("sincronizar") if isinstance(w.get("sincronizar"), dict) else {}
+    if que in ("on", "off"):
+        cada = args.cada if args.cada is not None else s.get("cada_s", SINC_S)
+        if not isinstance(cada, int) or cada < SINC_MINIMO_S:
+            raise SystemExit(f"--cada tiene que ser de {SINC_MINIMO_S} segundos o más.")
+        naps = True if args.naps else False if args.sin_naps else s.get("naps") is True
+        w["sincronizar"] = {"activo": que == "on", "cada_s": cada, "naps": naps}
+        guardar_config(ruta, data)
+        if que == "on":
+            print(f"Listo: {red['nombre']} se sincroniza con Wispro cada {cada} s"
+                  + (" y pasa a Wispro las cajas que le falten" if naps else "") + ". La API lo toma sola, sin reiniciar.")
+        else:
+            print(f"Listo: {red['nombre']} ya no se sincroniza con Wispro.")
+        return 0
+    if que == "ahora":
+        integ = Integraciones(ruta)
+        res = integ.sincronizar(store, red["id"], naps=s.get("naps") is True)
+        if res["error"]:
+            print(f"No se pudo: {res['error']}. No se cambió nada.")
+            return 1
+        print(f"Clientes agregados: {res['altas']}; vinculados por su ONT o su número: {res['vinculados']}; "
+              f"actualizados: {res['cambios']} (movidos: {res['movidos']}); bajas: {res['bajas']}; "
+              f"NAPs creadas en Wispro: {res['naps_creadas']} ({res['duracion_s']} s).")
+        for o in res["omitidos"]:
+            ej = f": {', '.join(o['ejemplos'][:8])}{'…' if o['cantidad'] > 8 else ''}" if o["ejemplos"] else ""
+            print(f"  No se hizo ({o['cantidad']}): {o['motivo']}{ej}")
+        return 0
+    if s.get("activo") is True:
+        print(f"{red['nombre']}: se sincroniza con Wispro cada {max(SINC_MINIMO_S, s.get('cada_s', SINC_S))} s"
+              + ("; pasa a Wispro las cajas que le falten" if s.get("naps") else "") + ".")
+    else:
+        print(f"{red['nombre']}: la sincronización con Wispro está apagada.")
+    return 0
+
+
+def cli_naps_a_wispro(store: Store, ruta: str, args) -> int:
+    red = elegir_red(store, args.red)
+    integ = Integraciones(ruta)
+    if integ.wispro(red["id"]) is None:
+        raise SystemExit(f"{red['nombre']} no está conectada con Wispro.")
+    try:
+        plan = integ.naps_a_wispro(store, red["id"], aplicar=args.aplicar, limite=args.limite)
+    except IntegracionError as err:
+        raise SystemExit(f"Wispro {err}. Lo que se alcanzó a crear quedó anotado en cada caja.")
+    print(f"Cajas de {red['nombre']} ya vinculadas con su NAP de Wispro: {plan['vinculadas']}.")
+    print(f"Con el mismo nombre en Wispro{' (quedaron vinculadas)' if args.aplicar else ''}: {len(plan['por_nombre'])}.")
+    if plan["dudosas"]:
+        print(f"No se crean porque tienen cerca una NAP de Wispro de otro nombre ({len(plan['dudosas'])}); "
+              "vinculalas desde su ficha si son la misma:")
+        for d in plan["dudosas"][:30]:
+            print(f"  {d['nombre']} → «{d['nap']}» a {d['distancia_m']} m")
+    if args.aplicar:
+        print(f"Creadas en Wispro: {len(plan['creadas'])}"
+              + (f" de {len(plan['crear'])} (límite {args.limite})" if args.limite is not None else "") + ".")
+    else:
+        nombres = ", ".join(c["nombre"] for c in plan["crear"][:20])
+        print(f"Se crearían en Wispro: {len(plan['crear'])}" + (f" ({nombres}{'…' if len(plan['crear']) > 20 else ''})"
+                                                                 if plan["crear"] else "") + ".")
+        if plan["crear"]:
+            print("Para crearlas: el mismo comando con --aplicar (conviene primero --aplicar --limite 1 y mirarla en Wispro).")
+    return 0
+
+
 def cli_integraciones(args) -> int:
     if not os.path.exists(args.db):
         raise SystemExit(f"No existe la base {args.db}.")
@@ -7190,7 +7713,9 @@ def cli_integraciones(args) -> int:
     try:
         acciones = {"ver": lambda: cli_ver(store, ruta), "wispro": lambda: cli_wispro(store, ruta, args),
                     "panel": lambda: cli_panel(store, ruta, args), "quitar": lambda: cli_quitar(store, ruta, args),
-                    "probar": lambda: cli_probar(store, ruta, args)}
+                    "probar": lambda: cli_probar(store, ruta, args),
+                    "sincronizar": lambda: cli_sincronizar(store, ruta, args),
+                    "naps-a-wispro": lambda: cli_naps_a_wispro(store, ruta, args)}
         return acciones[args.accion]()
     finally:
         store.close()
@@ -7206,11 +7731,18 @@ def main() -> int:
     s.add_argument("--secreto", default="", help="archivo con la clave que nginx manda en X-Ftth-Secreto")
     s.add_argument("--integraciones", default="", help="archivo de integraciones (por defecto, junto a la base)")
     i = sub.add_parser("integraciones", help="conectar una red con Wispro y con el panel de la OLT",
-                       description="ver | wispro RED | panel RED URL [--olt N] | quitar RED [wispro|panel] | probar RED")
-    i.add_argument("accion", choices=("ver", "wispro", "panel", "quitar", "probar"))
+                       description="ver | wispro RED | panel RED URL [--olt N] | quitar RED [wispro|panel] | probar RED"
+                                   " | sincronizar RED [on|off|ahora] [--cada S] [--naps|--sin-naps]"
+                                   " | naps-a-wispro RED [--aplicar] [--limite N]")
+    i.add_argument("accion", choices=("ver", "wispro", "panel", "quitar", "probar", "sincronizar", "naps-a-wispro"))
     i.add_argument("red", nargs="?", help="nombre o número de la red")
     i.add_argument("extra", nargs="?", help="panel: su dirección (http://10.10.0.230:8080); quitar: wispro o panel")
     i.add_argument("--olt", type=int, action="append", help="panel: una OLT de esta red (se puede repetir)")
+    i.add_argument("--cada", type=int, help="sincronizar: segundos entre vueltas (60 o más; 120 si no se dice)")
+    i.add_argument("--naps", action="store_true", help="sincronizar: pasar a Wispro las cajas que le falten")
+    i.add_argument("--sin-naps", action="store_true", help="sincronizar: no pasar cajas a Wispro")
+    i.add_argument("--aplicar", action="store_true", help="naps-a-wispro: crearlas (sin esto solo muestra qué haría)")
+    i.add_argument("--limite", type=int, help="naps-a-wispro: crear como mucho estas")
     i.add_argument("--token-stdin", action="store_true", help=argparse.SUPPRESS)
     i.add_argument("--wispro-url", default=WISPRO_URL, help=argparse.SUPPRESS)
     i.add_argument("--archivo", default="", help=argparse.SUPPRESS)
