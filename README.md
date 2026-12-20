@@ -847,7 +847,9 @@ zona (los metros de la parte de cada cable que queda adentro, las bocas, los
 splitters, las cajas lejos de su ubicación de Wispro),
 `node pruebas/causas.test.mjs` cómo se separan las ONT caídas por su causa
 (sin luz, sin energía, sin causa), `node pruebas/caidas.test.mjs` la lógica de
-la pestaña «Caídas» (duraciones, filtros, orden, lo nuevo), y
+la pestaña «Caídas» (duraciones, filtros, orden, lo nuevo),
+`node pruebas/clientes-filtro.test.mjs` qué clientes deja en el mapa el botón
+«Caídos» (por causa, potencia, PON, NAP o nombre en cualquier orden), y
 `node pruebas/equipos.test.mjs` cómo se escribe un
 tráfico y dónde va cada slot en el frente de cada chasis (Node 20.19 o más
 nuevo; el de Debian 13 sirve).

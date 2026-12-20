@@ -4,6 +4,7 @@
 
 import { api } from './api.js';
 import { CABLES, ELEMENTOS, normalizar } from './modelo.js';
+import { coincide } from './clientes-filtro.js';
 import { registrarIconos } from './iconos.js';
 import { OVERLAY_ANCHOR } from './style.js';
 
@@ -63,6 +64,7 @@ export function setupRed({ map, maplibregl, usuario }) {
   const listeners = new Map();
   // Lo que el menú de filtros oculta del mapa: tipos de elemento y de cable.
   const ocultos = { elementos: new Set(), cables: new Set() };
+  let soloClientes = null; // Set de ids: de los clientes, solo esos se ven (el filtro de caídos); null: todos
   const filtrosBase = new Map();
   let timer = null;
   let reintento = null;
@@ -350,13 +352,23 @@ export function setupRed({ map, maplibregl, usuario }) {
     const poner = (capas, lista) => {
       for (const id of capas) {
         const base = filtrosBase.get(id);
-        const oculto = lista.size ? ['!', ['in', ['get', 'tipo'], ['literal', [...lista]]]] : null;
-        const filtro = base && oculto ? ['all', base, oculto] : (oculto ?? base);
-        map.setFilter(id, filtro);
+        const partes = [base];
+        if (lista.size) partes.push(['!', ['in', ['get', 'tipo'], ['literal', [...lista]]]]);
+        if (soloClientes && capas === CAPAS_ELEMENTOS) {
+          partes.push(['any', ['!=', ['get', 'tipo'], 'cliente'], ['in', ['id'], ['literal', [...soloClientes]]]]);
+        }
+        const usadas = partes.filter(Boolean);
+        map.setFilter(id, usadas.length > 1 ? ['all', ...usadas] : (usadas[0] ?? null));
       }
     };
     poner(CAPAS_ELEMENTOS, ocultos.elementos);
     poner(CAPAS_CABLES, ocultos.cables);
+  }
+
+  // De los clientes, que se vean solo estos (ids) en el mapa; null: todos. El resto de la red se ve igual.
+  function ponerSoloClientes(ids) {
+    soloClientes = ids ? new Set(ids) : null;
+    if (ready) aplicarOcultos();
   }
 
   // Oculta tipos de elemento y de cable (el menú de filtros). Lo oculto no se toca en el mapa.
@@ -686,16 +698,19 @@ export function setupRed({ map, maplibregl, usuario }) {
   const cablesPegados = (elementoId) =>
     [...state.cables.values()].filter((c) => (c.properties.nodos ?? []).includes(elementoId));
 
-  // Búsqueda por nombre (y n.º de abonado) en la red cargada.
+  // Búsqueda en la red cargada: por nombre, n.º de abonado o de contrato, dirección o NAP del
+  // cliente, sin importar acentos ni el orden de las palabras ("pablo lezcano" encuentra a
+  // "LEZCANO PABLO").
   function buscar(texto, limite = 8) {
     const q = normalizar(texto);
     if (!q) return [];
     const out = [];
     const mirar = (clase, f) => {
       const p = f.properties;
-      const campos = [p.nombre, p.datos?.abonado, p.datos?.direccion].map(normalizar);
-      const exacto = campos[0] === q;
-      if (exacto || campos.some((c) => c.includes(q))) out.push({ clase, feature: f, exacto });
+      const d = p.datos ?? {};
+      const campos = clase === 'cable' ? [p.nombre] : [p.nombre, d.abonado, d.contrato, d.direccion, d.nap_puerto];
+      const exacto = normalizar(p.nombre) === q;
+      if (exacto || coincide(campos, q)) out.push({ clase, feature: f, exacto });
     };
     for (const f of state.elementos.values()) mirar('elemento', f);
     for (const f of state.cables.values()) mirar('cable', f);
@@ -722,6 +737,8 @@ export function setupRed({ map, maplibregl, usuario }) {
     resaltarRecorrido,
     limpiarRecorrido,
     ponerOcultos,
+    ponerSoloClientes,
+    soloClientes: () => (soloClientes ? new Set(soloClientes) : null),
     ocultos: () => ({ elementos: [...ocultos.elementos], cables: [...ocultos.cables] }),
     dibujarZona,
     nombres,

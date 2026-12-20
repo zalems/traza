@@ -11,6 +11,7 @@ import { setupFicha } from './ficha.js';
 import { setupCarta } from './carta.js';
 import { setupSenal } from './senal.js';
 import { setupOlt } from './olt.js';
+import { setupMapaClientes } from './mapa-clientes.js';
 import { arbolDePuerto, coloresDeTramo, extremoEquipo, lugarDeCorte, recorrido, trazaAlNodo } from './fibras.js';
 import { setupFiltros } from './filtros.js';
 import { cajaDe, resumenZona, tablaCoordenadas } from './zona.js';
@@ -574,6 +575,20 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
       acciones.seleccionar('elemento', id);
     },
     abrirOlt: (pestana) => olt.abrir(pestana),
+  });
+  // «Caídos»: solo los clientes caídos (o los que coinciden con lo escrito) en el mapa.
+  const mapaClientes = setupMapaClientes({
+    map,
+    red,
+    senal,
+    irA: (id) => {
+      const f = red.state.elementos.get(id);
+      if (!f) return;
+      if (carta.abierta()) carta.cerrar({ silencioso: true });
+      setModo('ver');
+      map.jumpTo({ center: f.geometry.coordinates, zoom: Math.max(map.getZoom(), 18) });
+      acciones.seleccionar('elemento', id);
+    },
   });
   acciones.senal = {
     estados: () => senal.estados(),
@@ -1601,8 +1616,13 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
     return red.buscar(texto).map(({ clase, feature }) => {
       const p = feature.properties;
       const tipo = clase === 'cable' ? `Cable · ${p.fibras} F` : (ELEMENTOS[p.tipo]?.label ?? p.tipo);
-      const extra = clase === 'elemento' ? [p.datos?.abonado, p.datos?.direccion].filter(Boolean).join(' · ') : '';
+      // De un cliente, también cómo está su ONT (si la OLT está conectada).
+      const e = clase === 'elemento' && p.tipo === 'cliente' ? senal.estado(feature.id) : null;
+      const onu = !e ? null : e.estado === 'offline' ? 'caído'
+        : typeof e.rx === 'number' ? `${String(e.rx).replace('-', '−').replace('.', ',')} dBm` : null;
+      const extra = clase === 'elemento' ? [p.datos?.abonado, p.datos?.direccion, p.datos?.nap_puerto, onu].filter(Boolean).join(' · ') : '';
       return {
+        cliente: clase === 'elemento' && p.tipo === 'cliente',
         titulo: p.nombre || tipo,
         detalle: extra ? `${tipo} · ${extra}` : tipo,
         ir: () => {
@@ -1630,6 +1650,8 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
 
   return {
     red, ficha, carta, senal, olt, filtros, pasar, setModo, modo: () => modo, redActual: () => redActual, buscarEnRed, abrirUsuarios, verTodaLaRed,
+    // Del buscador de arriba: dejar en el mapa solo los clientes que coinciden con lo escrito.
+    filtrarClientes: (texto) => mapaClientes.abrir({ modo: '', texto, sinFoco: true }),
     editando: () => editando, ponerEdicion, mostrarZona, contarLoQueSeVe,
   };
 }

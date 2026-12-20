@@ -1,5 +1,28 @@
 # Cambios
 
+## 0.19.0 · 20/12/2026
+
+Los clientes caídos en el mapa, y el buscador encuentra clientes por nombre. Cambia
+el visor y suma dos campos a `/api/integracion/estados`. Sin cambios en la base.
+
+- **Botón «Caídos»** en la barra de arriba, con la cantidad de clientes caídos de la
+  red. Al tocarlo el mapa deja solo los clientes caídos (el resto de la red se ve
+  igual) y se abre un panel: Todos / Caídos / Sin luz / Sin energía / Sin causa, con
+  sus cuentas, y un casillero que va filtrando mientras se escribe:
+  una potencia (`-27`, `27`, `< -26,5`: los en línea que reciben eso o menos), un
+  puerto PON (`0/13/2`), una NAP (`NAP 12`, `nap12`; dice qué NAP coincidieron) o el
+  nombre, la calle o el contrato de un cliente. Se combina con el motivo (caídos
+  sin luz de la NAP 12). Lista los primeros para ir a uno, «Ver todos en el mapa»
+  encuadra a todos, «Quitar filtro» vuelve a mostrar todo. Mientras está abierto, el
+  estado de las ONT se vuelve a leer cada 30 s.
+- **Buscador de arriba:** encuentra clientes sin importar el orden de las palabras
+  ni los acentos (`pablo lezcano` encuentra a «LEZCANO PABLO»), también por número
+  de contrato, NAP o serie de la ONT, y muestra lo que coincide mientras se escribe
+  (Nominatim sigue siendo solo con Enter). De un cliente dice cómo está su ONT, y
+  «Mostrar en el mapa solo estos clientes» deja en el mapa solo los que coinciden.
+- `/api/integracion/estados`: cada cliente trae `motivo` (si está caído: `fibra`,
+  `energia` u `otra`, como en el tablero) y `nap` (el nombre de su NAP en Wispro).
+
 ## 0.18.1 · 20/12/2026
 
 - Cuando Wispro rechaza algo, el mensaje dice qué campo ("capacity: blank" en vez de

@@ -53,7 +53,7 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   GET    /api/integracion/cliente?elemento=ID   el contrato de un cliente y su ONT
   GET    /api/integracion/estados?red=ID|todas  el estado de la ONT de cada cliente del mapa, según el
                                        panel de la OLT (para la vista de señal): {clientes: {ID: {estado,
-                                       rx, cuando, causa, interfaz}}, leido, conectadas, errores, olts};
+                                       rx, cuando, causa, interfaz, motivo, nap}}, leido, conectadas, errores, olts};
                                        olts: las placas PON de cada OLT con lo que se lee de cada puerto
                                        (emite, ONT, en línea, caídas, tráfico), para las placas vinculadas
   GET    /api/integracion/cajas?red=ID|todas    cada NAP del mapa con su NAP de Wispro (bocas, contratos) y
@@ -5217,7 +5217,8 @@ class Integraciones:
         Cada cliente se cruza con su contrato de Wispro igual que en la ficha (y, si
         no, por la ONT anotada). Varias redes (todas juntas) se leen a la vez; cuentan
         las que tienen el panel conectado. leido: la lectura del panel más vieja de
-        las que se usaron. olts: las placas PON de las OLT de esas redes con lo que
+        las que se usaron. motivo (solo si está caída): fibra, energia u otra, como
+        tipo_causa; nap: el nombre de su NAP en Wispro. olts: las placas PON de las OLT de esas redes con lo que
         se lee de cada puerto (ver placas_pon), para las placas de las cartas de los
         nodos que están vinculadas con ellas."""
         out = {"clientes": {}, "olts": [], "errores": [], "leido": None, "conectadas": 0}
@@ -5232,11 +5233,13 @@ class Integraciones:
             rows = store.clientes_red(r)
             cruce = Cruce(dw, rows) if dw is not None else None
             for row in rows:
-                sn, numero = None, None
+                sn, numero, nap = None, None, None
                 hit = cruce.de_cliente.get(row["id"]) if cruce else None
                 if hit:
                     item = cruce.items[hit[0]]
                     sn, numero = item["sn"], item["numero"]
+                    if item["nap"]:
+                        nap = texto_corto((dw.naps_por_id.get(item["nap"]) or {}).get("name"), 80)
                 if not sn:
                     sn = next(iter(sns_en_texto(datos_de(row).get("ont"))), None)
                 if not sn and numero is None:
@@ -5245,7 +5248,9 @@ class Integraciones:
                 if medida:
                     out["clientes"][str(row["id"])] = {"estado": medida["estado"], "rx": medida["rx"],
                                                        "cuando": medida["cuando"], "causa": medida["causa"],
-                                                       "interfaz": medida["interfaz"]}
+                                                       "interfaz": medida["interfaz"],
+                                                       "motivo": tipo_causa(medida["causa"]) if medida["estado"] == "offline" else None,
+                                                       "nap": nap}
         return out
 
     def placas_pon(self, red_id: int, dp) -> list:
