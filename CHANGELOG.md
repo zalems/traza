@@ -1,5 +1,33 @@
 # Cambios
 
+## 0.18.0 · 20/12/2026
+
+Sincronización con Wispro, como servicio: los clientes de Wispro aparecen solos
+en el mapa y se mantienen al día, y las cajas del mapa pasan a Wispro. Cambian la
+API, el comando `integraciones` y la ficha del cliente. Sin cambios en la base.
+
+- **Rutina `sincronizador`** dentro de la API, red por red
+  (`integraciones sincronizar RED on [--cada S] [--naps]`, cada 120 s por
+  defecto, 60 como mínimo). Cada vuelta lee Wispro y no le pide nada a la OLT.
+  Agrega los contratos que faltan (también los que todavía no tienen caja, y
+  los sin ubicación al lado de su caja), vincula por ONT o número de contrato,
+  lleva a los vinculados los cambios de Wispro (nombre, estado, caja, ONT,
+  dirección, ubicación si nadie los movió) y marca las bajas sin borrar.
+  Una vuelta sin cambios no gasta versión.
+- **Cajas de traza a Wispro:** `integraciones naps-a-wispro RED [--aplicar]
+  [--limite N]` y, con `--naps`, la rutina (hasta 20 por vuelta). Las del
+  mismo nombre solo se vinculan; las que tienen cerca una NAP de Wispro de
+  otro nombre no se crean.
+- Cuidados (de la revisión): lo corregido a mano en traza deja de venir de
+  Wispro; un cliente borrado a mano no vuelve; una lectura incompleta de Wispro
+  no toca nada; no se crean NAPs si Wispro deja de listar una vinculada, ni
+  desde dos procesos a la vez; una NAP rechazada no frena a las demás.
+- `GET /api/integracion/sincronizacion?red=N`: la última vuelta.
+- Ficha del cliente: «En Wispro» (estado del contrato) y «Ubicación aproximada».
+- Probado: 127 pruebas de Python (24 nuevas en `test_sincronizacion.py`, con un
+  Wispro falso que acepta POST) y las 6 de Node. Falta probar contra el Wispro
+  real la creación de NAPs (`--aplicar --limite 1`).
+
 ## 0.17.0 · 20/12/2026
 
 Las caídas de ONT corte por corte, para darles seguimiento y para que el bot de

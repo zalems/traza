@@ -1071,6 +1071,10 @@ export function setupFicha({ root, red, acciones }) {
       props.tipo === 'cliente' ? null : fila('Señal', senalDeElemento(feature)),
       ...(props.tipo === 'nap' ? filasCaja(feature) : []),
       fila('Estado', ESTADOS[props.estado] ?? props.estado),
+      // Lo que anota la sincronización con Wispro (0.18.0).
+      props.tipo === 'cliente' ? fila('En Wispro', datos.wispro_estado) : null,
+      props.tipo === 'cliente' && datos.ubicacion_aprox === 'caja'
+        ? fila('Ubicación', 'aproximada: al lado de su caja (Wispro no tiene la del cliente)') : null,
       ...(CAMPOS[props.tipo] ?? []).map((c) => filaDato(c, datos[c.k])),
       ...viejos,
       carta ? fila('Carta de empalme', carta.texto) : null,
