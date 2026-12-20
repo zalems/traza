@@ -1,4 +1,4 @@
-# Plataforma FTTH · kit 0.18.0
+# Plataforma FTTH · kit 0.18.1
 
 Plataforma web para registrar de forma gráfica el despliegue de redes FTTH:
 mapa de fondo, login, las herramientas para cargar la red (postes, cajas,
@@ -480,7 +480,8 @@ sudo /srv/ftth/bin/integraciones naps-a-wispro CARCARAÑA --aplicar   # crea las
 - **Cajas a Wispro** (`--naps`, o el comando `naps-a-wispro`). Las cajas del
   mapa que Wispro no tiene se crean en Wispro (nombre, ubicación y bocas;
   la OLT y el puerto PON se eligen en Wispro, la API no los deja escribir)
-  y quedan vinculadas. Una caja con el mismo nombre en Wispro solo se
+  y quedan vinculadas. Wispro exige la capacidad: una caja sin sus bocas
+  cargadas en traza va con 16. Una caja con el mismo nombre en Wispro solo se
   vincula. Una caja que tiene a menos de 150 m una NAP de Wispro de otro
   nombre no se crea (podría ser la misma): se vincula a mano desde su ficha.
   Tampoco las cajas «proyectado» o «baja», ni las que repiten el nombre de

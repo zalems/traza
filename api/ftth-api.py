@@ -2426,6 +2426,7 @@ SINC_NAPS_POR_VUELTA = 20  # NAPs que se crean en Wispro en una vuelta de la rut
 SINC_PAUSA_NAP_S = 0.5  # entre una NAP creada y la siguiente
 SINC_BAJAS_MAX = 0.2  # si de una vez "desaparecen" más contratos que esto (y más de 5), no se marcan
 USUARIO_SINC = "wispro-sync"
+CAPACIDAD_NAP = 16  # bocas de una caja que se crea en Wispro sin las suyas cargadas en traza (Wispro exige > 0)
 ESTADO_WISPRO_TEXTO = {"enabled": "habilitado", "alerted": "alertado", "degraded": "degradado",
                        "disabled": "deshabilitado"}
 AL_LADO_M = (12, 18, 24)  # un cliente sin ubicación va a esta distancia de su caja (no encima)
@@ -2670,7 +2671,8 @@ class Wispro:
             if isinstance(data, dict):
                 errores = data.get("errors")
                 if isinstance(errores, dict):
-                    detalle = "; ".join(str(x) for v in errores.values() for x in (v if isinstance(v, list) else [v]))
+                    # Con el nombre del campo: "capacity: blank" dice qué falta; "blank" solo, no.
+                    detalle = "; ".join(f"{k}: {x}" for k, v in errores.items() for x in (v if isinstance(v, list) else [v]))
                 detalle = detalle or str(data.get("message") or "")
             raise IntegracionError(f"respondió {real}" + (f": {detalle[:200]}" if detalle else ""), real)
         if not isinstance(data, dict):
@@ -2700,9 +2702,15 @@ class Wispro:
         try:
             data = self._pedir(f"{self.url}/naps", "POST", campos)
         except IntegracionError as err:
-            if err.codigo not in (400, 422):
+            # Solo si no vio el nombre (los campos van en otro lado); por otra falla no se reintenta.
+            if err.codigo not in (400, 422) or not re.search(r"name: [^;]*(blank|blanco)", str(err)):
                 raise
-            data = self._pedir(f"{self.url}/naps", "POST", {"nap": campos})
+            try:
+                data = self._pedir(f"{self.url}/naps", "POST", {"nap": campos})
+            except IntegracionError as err2:
+                # Las dos respuestas: la primera (campos sueltos) suele ser la que dice qué falta.
+                raise IntegracionError(f"{err} (con los campos dentro de «nap»: {str(err2).removeprefix('respondió ')})",
+                                       err2.codigo) from None
         nap = data.get("data") if isinstance(data.get("data"), dict) else data
         if not isinstance(nap.get("id"), str) or not UUID.fullmatch(nap["id"]):
             raise IntegracionError("creó la NAP pero no devolvió su id (se va a encontrar por el nombre)")
@@ -6324,8 +6332,8 @@ def campos_nap(c: dict) -> dict:
     campos = {"name": str(c["nombre"])[:80], "details": f"Creada desde traza (elemento {c['id']})",
               "latitude": f"{c['lat']:.7f}", "longitude": f"{c['lon']:.7f}"}
     p = numero(c.get("puertos"))
-    if p is not None and p.is_integer() and 0 < p <= 1024:
-        campos["capacity"] = int(p)
+    # Wispro exige capacity > 0: sin bocas cargadas en traza, CAPACIDAD_NAP (se corrige en Wispro o en traza).
+    campos["capacity"] = int(p) if p is not None and p.is_integer() and 0 < p <= 1024 else CAPACIDAD_NAP
     return campos
 
 
