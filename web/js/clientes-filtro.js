@@ -11,7 +11,6 @@ const SEPARA = /[\s,.;:\-_·/#()]+/;
 const pegado = (t) => t.split(SEPARA).join('');
 
 const POTENCIA = /^[<≤]?\s*[-−–]?\s*(\d{1,2}(?:[.,]\d+)?)\s*(?:dbm)?$/i;
-const PON = /^\d{1,2}\/\d{1,2}\/\d{1,3}$/;
 
 export function interpretar(texto) {
   const t = String(texto ?? '').trim().replace(/\s+/g, ' ');
@@ -21,7 +20,8 @@ export function interpretar(texto) {
     const v = Number(p[1].replace(',', '.'));
     if (v > 0 && v <= 50) return { potencia: -v };
   }
-  if (PON.test(t)) return { pon: t };
+  const pon = normalizarPon(t);
+  if (pon) return { pon };
   return { texto: t };
 }
 
@@ -89,4 +89,86 @@ export function resumen(n, { modo = '', texto = '' } = {}) {
   if (f?.potencia !== undefined) t += ` con ${String(f.potencia).replace('-', '−').replace('.', ',')} dBm o menos`;
   else if (f) t += ` · ${String(texto).trim()}`;
   return t;
+}
+
+// ---- A qué puerto PON pega cada NAP (0.20.0) ----
+
+const FORMA_PON = /^(?:g?pon\s*)?(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{1,3})$/i;
+
+// "GPON 0/15/0", " 0 / 15 / 0 " → "0/15/0"; lo que no tiene forma de puerto → null.
+export function normalizarPon(texto) {
+  const m = String(texto ?? '').trim().match(FORMA_PON);
+  return m ? `${Number(m[1])}/${Number(m[2])}/${Number(m[3])}` : null;
+}
+
+// La misma NAP escrita de formas distintas ("NAP-089", "nap 089") da la misma clave.
+export const claveNap = (nombre) => pegado(sinAcentos(nombre));
+
+const porPuerto = (a, b) => a.localeCompare(b, 'es', { numeric: true });
+
+// lecturas: [{ interfaz }] (las ONTs de una NAP). Map(pon -> ONTs), el de más ONTs primero.
+export function contarPones(lecturas) {
+  const m = new Map();
+  for (const l of lecturas ?? []) {
+    const pon = normalizarPon(l?.interfaz);
+    if (pon) m.set(pon, (m.get(pon) ?? 0) + 1);
+  }
+  return new Map([...m].sort(([a, x], [b, y]) => y - x || porPuerto(a, b)));
+}
+
+// estados: Map id -> { nap, interfaz }. Devuelve Map(clave de la NAP -> Map(pon -> ONTs)),
+// cada uno con el puerto de más ONTs primero.
+export function ponesPorNap(estados) {
+  const cuenta = new Map();
+  for (const e of estados?.values() ?? []) {
+    const pon = normalizarPon(e?.interfaz);
+    const k = e?.nap ? claveNap(e.nap) : '';
+    if (!pon || !k) continue;
+    if (!cuenta.has(k)) cuenta.set(k, new Map());
+    const m = cuenta.get(k);
+    m.set(pon, (m.get(pon) ?? 0) + 1);
+  }
+  const out = new Map();
+  for (const [k, m] of cuenta) out.set(k, new Map([...m].sort(([a, x], [b, y]) => y - x || porPuerto(a, b))));
+  return out;
+}
+
+// El puerto de una NAP: el de la mayoría de sus ONTs (lo que se lee de la OLT); si no tiene,
+// lo anotado en la NAP; si no, lo que dice Wispro. aviso: cuando las fuentes no coinciden.
+export function ponDeNap({ anotado = null, medidos = null, wispro = null } = {}) {
+  const a = normalizarPon(anotado);
+  const w = normalizarPon(wispro);
+  const lista = [...(medidos ?? new Map())].filter(([p, n]) => normalizarPon(p) && n > 0)
+    .sort(([p, x], [q, y]) => y - x || porPuerto(p, q));
+  const avisos = [];
+  let r;
+  if (lista.length) {
+    const [[pon, onts], ...otros] = lista;
+    r = { pon, fuente: 'onts', onts, otros };
+    if (otros.length) avisos.push(`Sus ONTs están en ${lista.length} puertos PON: ${lista.map(([p, n]) => `${p} (${n})`).join(', ')}.`);
+    if (a && a !== pon) avisos.push(`Anotado a mano en ${a}, pero sus ONTs están en ${pon}.`);
+    if (w && w !== pon) avisos.push(`En Wispro figura en ${w}, pero sus ONTs están en ${pon}.`);
+  } else if (a) {
+    r = { pon: a, fuente: 'anotado', onts: 0, otros: [] };
+    if (w && w !== a) avisos.push(`En Wispro figura en ${w}, pero está anotada en ${a}.`);
+  } else if (w) {
+    r = { pon: w, fuente: 'wispro', onts: 0, otros: [] };
+  } else {
+    r = { pon: null, fuente: null, onts: 0, otros: [] };
+  }
+  return { ...r, anotado: a, wispro: w, aviso: avisos.length ? avisos.join(' ') : null };
+}
+
+export function textoPon(r) {
+  if (!r?.pon) return null;
+  if (r.fuente === 'onts') return `${r.pon} · según ${r.onts} ${r.onts === 1 ? 'ONT' : 'ONTs'}`;
+  return `${r.pon} · ${r.fuente === 'anotado' ? 'anotado' : 'según Wispro'}`;
+}
+
+// naps: [{ nombre, pon }]. Los nombres de las que pegan en ese puerto, ordenados.
+export function napsEnPon(naps, pon) {
+  const p = normalizarPon(pon);
+  if (!p) return [];
+  return (naps ?? []).filter((n) => n?.pon === p).map((n) => n.nombre)
+    .sort((a, b) => String(a).localeCompare(String(b), 'es', { numeric: true }));
 }

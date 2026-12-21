@@ -10,6 +10,7 @@
 // sobre el mapa, arriba a la izquierda.
 
 import { api } from './api.js';
+import { claveNap, contarPones, ponDeNap, ponesPorNap } from './clientes-filtro.js';
 import * as F from './fibras.js';
 import { dbTexto, haceCuanto, resumenCaja, viejo } from './integracion.js';
 
@@ -121,6 +122,7 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
   let pidiendoCajas = null;
   let ultimoPedidoCajas = 0;
   let resumenes = { clave: null, mapa: new Map() }; // el resumen de cada NAP, por estado de la red y de las lecturas
+  let pones = { clave: null, mapa: new Map() }; // el puerto PON de cada NAP (0.20.0), con la misma clave
   let version = 0;
   let recalculo = null;
   let sondeo = null;
@@ -388,6 +390,32 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
       }
     }
     resumenes = { clave, mapa };
+    return mapa;
+  }
+
+  // A qué puerto PON pega cada NAP: el de sus ONTs (las de sus contratos de Wispro; si no, las de
+  // los clientes que cuelgan de ella en el mapa; si no, los clientes cuya NAP en Wispro se llama
+  // igual), lo anotado a mano en la NAP o lo que dice Wispro.
+  function ponesDeCajas() {
+    const s = red.state;
+    const clave = `${s.red}|${s.rev}|${version}`;
+    if (pones.clave === clave) return pones.mapa;
+    const mapa = new Map();
+    if (s.cargada) {
+      const est = estadosVigentes();
+      const deWispro = cajasDe !== null && cajasDe === s.red ? cajas : null;
+      const porNombre = ponesPorNap(est);
+      const colgados = F.clientesPorCaja(s);
+      for (const e of s.elementos.values()) {
+        if (e.properties.tipo !== 'nap') continue;
+        const entrada = deWispro?.get(e.id) ?? null;
+        let medidos = contarPones(entrada?.lecturas);
+        if (!medidos.size) medidos = contarPones((colgados.get(e.id) ?? []).map((id) => est?.get(id)));
+        if (!medidos.size) medidos = porNombre.get(claveNap(entrada?.nap?.nombre || e.properties.nombre)) ?? new Map();
+        mapa.set(e.id, ponDeNap({ anotado: e.properties.datos?.pon, medidos, wispro: entrada?.nap?.fbp }));
+      }
+    }
+    pones = { clave, mapa };
     return mapa;
   }
 
@@ -682,6 +710,9 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
     pedirTodo,
     // El resumen de una NAP (bocas y cómo reciben sus clientes) y el de todas, para la lista.
     caja: (id) => resumenesDeCajas().get(id) ?? null,
+    // El puerto PON de una NAP ({ pon, fuente, onts, otros, aviso }) y el de todas (Map id -> eso).
+    pon: (id) => ponesDeCajas().get(id) ?? null,
+    pones: () => ponesDeCajas(),
     // Lo que llegó de Wispro para una caja (su NAP, con la ubicación, y sus contratos), o null.
     entrada: (id) => (cajasDe !== null && cajasDe === red.state.red ? cajas.get(id) ?? null : null),
     estado: (id) => estadosVigentes()?.get(id) ?? null,

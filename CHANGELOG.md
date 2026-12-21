@@ -1,5 +1,24 @@
 # Cambios
 
+## 0.20.0 · 21/12/2026
+
+A qué puerto PON pega cada NAP. Cambia solo el visor: sin cambios en la API ni en la base
+(el dato anotado va en los `datos` de la NAP, como los demás campos).
+
+- **Ficha de la NAP: «Puerto PON».** El de la mayoría de sus ONTs (lo que se lee de la
+  OLT: las de sus contratos de Wispro; si no, las de los clientes que cuelgan de ella en el
+  mapa; si no, los clientes cuya NAP en Wispro se llama igual) — «0/15/0 · según 7 ONTs».
+  Si no tiene ONTs leídas, lo anotado a mano («· anotado») y si no, lo que diga Wispro
+  («· según Wispro»). Avisa si sus ONTs están en más de un puerto o si lo anotado o lo de
+  Wispro no coincide con lo leído.
+- **Campo nuevo de la NAP, «Puerto PON (anotado)»**, para la NAP que todavía no tiene
+  clientes (la primera ONT que se conecta aparece en `display ont autofind` con su puerto).
+  Se guarda como `0/15/0` (acepta `GPON 0/15/0`, con espacios); otra cosa no se guarda.
+- **Buscador de arriba:** un puerto (`0/15/0`) muestra primero las NAP que pegan en él; y
+  el resultado de una NAP dice su PON. **Cartel** al pasar el mouse sobre una NAP: su PON.
+  **Panel «Caídos»** con un puerto: «NAP en 0/15/0: …».
+- Prueba en navegador nueva: `pruebas/navegador/pon-nap.mjs`.
+
 ## 0.19.0 · 20/12/2026
 
 Los clientes caídos en el mapa, y el buscador encuentra clientes por nombre. Cambia

@@ -8,6 +8,7 @@ import {
 } from './modelo.js';
 import * as F from './fibras.js';
 import * as I from './integracion.js';
+import { normalizarPon, ponDeNap, textoPon } from './clientes-filtro.js';
 
 // Creador de nodos: h('tag.clase', { attr }, ...hijos). Todo texto va como
 // texto (nunca como HTML).
@@ -254,6 +255,12 @@ export function setupFicha({ root, red, acciones }) {
     enviar(form, async () => {
       const base = leerForm(form, comunes);
       if (!base.nombre) throw new Error('Poné un nombre o código.');
+      const propiosLeidos = leerForm(form, propios);
+      if (tipo === 'nap' && propiosLeidos.pon) {
+        const pon = normalizarPon(propiosLeidos.pon);
+        if (!pon) throw new Error('El puerto PON va como 0/15/0 (marco/placa/puerto).');
+        propiosLeidos.pon = pon;
+      }
       // Lo que se guardó con campos que este formulario no tiene se conserva.
       const editables = new Set(propios.map((c) => c.k));
       const conservados = Object.fromEntries(Object.entries(datos).filter(([k]) => !editables.has(k)));
@@ -261,7 +268,7 @@ export function setupFicha({ root, red, acciones }) {
         tipo,
         nombre: base.nombre,
         estado: base.estado || 'instalado',
-        datos: { ...conservados, ...leerForm(form, propios) },
+        datos: { ...conservados, ...propiosLeidos },
         notas: form.elements.notas.value.trim(),
       };
       if (!feature) {
@@ -1015,7 +1022,12 @@ export function setupFicha({ root, red, acciones }) {
   function filasCaja(feature) {
     acciones.senal?.pedir(); // las lecturas, aunque la señal del mapa esté apagada
     const caja = acciones.senal?.caja?.(feature.id) ?? null;
-    return [fila('Bocas libres', I.textoBocas(caja)), fila('Sus clientes', I.textoClientesCaja(caja))];
+    // El puerto de la OLT al que pega: el de sus ONTs, lo anotado o lo de Wispro (0.20.0).
+    const pon = acciones.senal?.pon?.(feature.id) ?? ponDeNap({ anotado: feature.properties.datos?.pon });
+    const filaPon = pon.pon
+      ? fila('Puerto PON', textoPon(pon), pon.aviso ? h('small.ficha-pon-aviso', { text: ` ${pon.aviso}` }) : null)
+      : fila('Puerto PON', 'sin dato: anotalo al editar la NAP');
+    return [filaPon, fila('Bocas libres', I.textoBocas(caja)), fila('Sus clientes', I.textoClientesCaja(caja))];
   }
 
   function verElemento(feature) {
@@ -1075,7 +1087,7 @@ export function setupFicha({ root, red, acciones }) {
       props.tipo === 'cliente' ? fila('En Wispro', datos.wispro_estado) : null,
       props.tipo === 'cliente' && datos.ubicacion_aprox === 'caja'
         ? fila('Ubicación', 'aproximada: al lado de su caja (Wispro no tiene la del cliente)') : null,
-      ...(CAMPOS[props.tipo] ?? []).map((c) => filaDato(c, datos[c.k])),
+      ...(CAMPOS[props.tipo] ?? []).filter((c) => !(props.tipo === 'nap' && c.k === 'pon')).map((c) => filaDato(c, datos[c.k])),
       ...viejos,
       carta ? fila('Carta de empalme', carta.texto) : null,
       ...(carta?.equiposTexto ?? []).map((t) => fila('Equipo', t)),
