@@ -7,6 +7,7 @@
 import { ELEMENTOS, evaluarPotencia } from './modelo.js';
 import * as F from './fibras.js';
 import { dbTexto, textoBocas } from './integracion.js';
+import { textoPon } from './clientes-filtro.js';
 
 const ESPERA_MS = 180;
 const MAX_CLIENTES = 14;
@@ -107,6 +108,9 @@ export function setupPasar({ map, maplibregl, red, senal, activo }) {
       } else if (bocas) {
         partes.push(h('p.pasar-bocas', { text: bocas }));
       }
+      // A qué puerto de la OLT pega (0.20.0).
+      const pon = senal.pon?.(feature.id);
+      if (pon?.pon) partes.push(h('p.pasar-sub.pasar-pon', { text: `PON ${textoPon(pon)}` }));
       if (entrada?.nap) {
         partes.push(h('p.pasar-sub', { text: [`Wispro: ${entrada.nap.nombre}`, entrada.nap.olt, entrada.nap.fbp].filter(Boolean).join(' · ') }));
       }

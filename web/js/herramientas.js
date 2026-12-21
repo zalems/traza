@@ -16,6 +16,7 @@ import { arbolDePuerto, coloresDeTramo, extremoEquipo, lugarDeCorte, recorrido, 
 import { setupFiltros } from './filtros.js';
 import { cajaDe, resumenZona, tablaCoordenadas } from './zona.js';
 import { setupPasar } from './pasar.js';
+import { normalizarPon } from './clientes-filtro.js';
 
 const RED_KEY = 'ftth.red';
 // «Editar red» prendido o apagado, en este navegador ('0': las herramientas quedan guardadas).
@@ -593,6 +594,7 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
   acciones.senal = {
     estados: () => senal.estados(),
     caja: (id) => senal.caja(id),
+    pon: (id) => senal.pon(id),
     pedir: () => senal.pedirTodo(),
     on: (fn) => senal.on(fn),
   };
@@ -1612,15 +1614,38 @@ export function setupHerramientas({ map, maplibregl, usuario, administra = true,
   }
 
   // Búsqueda por nombre desde el buscador de arriba.
+  // Un puerto PON ("0/15/0") encuentra, primero, las NAP que pegan en él (0.20.0).
+  function napsDelPon(texto) {
+    const pon = normalizarPon(texto);
+    if (!pon) return [];
+    // Con la señal apagada todavía no se leyó la OLT: al llegar la lectura se vuelve a buscar.
+    if (!senal.estados()) {
+      senal.pedirTodo().then(() => {
+        const input = document.getElementById('search-input');
+        if (input && normalizarPon(input.value) === pon && senal.estados()) input.dispatchEvent(new Event('input'));
+      }).catch(() => {});
+    }
+    const pones = senal.pones();
+    return [...red.state.elementos.values()].filter((f) => f.properties.tipo === 'nap' && pones.get(f.id)?.pon === pon)
+      .sort((a, b) => String(a.properties.nombre).localeCompare(String(b.properties.nombre), 'es', { numeric: true }))
+      .map((feature) => ({ clase: 'elemento', feature }));
+  }
+
   function buscarEnRed(texto) {
-    return red.buscar(texto).map(({ clase, feature }) => {
+    const deNaps = napsDelPon(texto);
+    const vistos = new Set(deNaps.map((x) => x.feature.id));
+    const encontrados = [...deNaps, ...red.buscar(texto).filter((x) => x.clase !== 'elemento' || !vistos.has(x.feature.id))]
+      .slice(0, Math.max(8, deNaps.length));
+    return encontrados.map(({ clase, feature }) => {
       const p = feature.properties;
       const tipo = clase === 'cable' ? `Cable · ${p.fibras} F` : (ELEMENTOS[p.tipo]?.label ?? p.tipo);
       // De un cliente, también cómo está su ONT (si la OLT está conectada).
       const e = clase === 'elemento' && p.tipo === 'cliente' ? senal.estado(feature.id) : null;
       const onu = !e ? null : e.estado === 'offline' ? 'caído'
         : typeof e.rx === 'number' ? `${String(e.rx).replace('-', '−').replace('.', ',')} dBm` : null;
-      const extra = clase === 'elemento' ? [p.datos?.abonado, p.datos?.direccion, p.datos?.nap_puerto, onu].filter(Boolean).join(' · ') : '';
+      const pon = clase === 'elemento' && p.tipo === 'nap' ? senal.pon(feature.id)?.pon : null;
+      const extra = clase === 'elemento'
+        ? [pon ? `PON ${pon}` : null, p.datos?.abonado, p.datos?.direccion, p.datos?.nap_puerto, onu].filter(Boolean).join(' · ') : '';
       return {
         cliente: clase === 'elemento' && p.tipo === 'cliente',
         titulo: p.nombre || tipo,
