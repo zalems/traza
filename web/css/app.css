@@ -545,6 +545,13 @@ svg {
   color: var(--ink);
 }
 
+.search-more.search-filtrar {
+  border-style: solid;
+  border-color: var(--acento-borde);
+  color: var(--acento-tinta);
+  font-weight: 600;
+}
+
 .search-message,
 .search-credit {
   margin: 0;
@@ -6360,4 +6367,158 @@ textarea.ficha-copia {
 
 .pasar-sin {
   color: var(--muted);
+}
+
+/* ----------------------------------------------- «Caídos»: los clientes en el mapa */
+
+.caidos-boton svg path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.caidos-boton {
+  position: relative;
+}
+
+/* Con los botones solo con su dibujo, la cifra queda como una marca en la esquina. */
+@media (max-width: 1080px) {
+  .barra .bt.caidos-boton > span.caidos-cifra:not([hidden]) {
+    display: block;
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 17px;
+    padding: 0 3px;
+    font-size: 0.7rem;
+    line-height: 17px;
+  }
+}
+
+.caidos-cifra {
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #dc2b25;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.caidos-panel {
+  display: grid;
+  gap: 7px;
+  width: min(300px, calc(100vw - 2 * var(--edge) - var(--tap) - 8px - var(--safe-left) - var(--safe-right)));
+  max-height: calc(100dvh - var(--bajo-barras, 120px) - 40px);
+  overflow: auto;
+  margin-bottom: 8px;
+}
+
+.caidos-titulo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.caidos-cerrar {
+  width: var(--tap-s);
+  height: var(--tap-s);
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+.caidos-chips button[data-modo='fibra'][aria-pressed='true'] { border-color: #dc2b25; }
+.caidos-chips button[data-modo='energia'][aria-pressed='true'] { border-color: #ef9a00; }
+
+.caidos-campo {
+  width: 100%;
+  min-height: var(--tap-s);
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-inner);
+  background: var(--pozo);
+  color: var(--ink);
+  font: inherit;
+}
+
+.caidos-campo:focus {
+  border-color: var(--acento);
+  outline: none;
+  box-shadow: 0 0 0 1px var(--acento);
+}
+
+.caidos-resumen,
+.caidos-naps {
+  margin: 0;
+}
+
+.caidos-resumen {
+  font-weight: 650;
+}
+
+.caidos-naps {
+  color: var(--muted);
+  font-size: 0.867rem;
+}
+
+.caidos-lista {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.caidos-cliente {
+  display: grid;
+  width: 100%;
+  min-height: var(--tap-s);
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+
+.caidos-cliente small,
+.caidos-mas {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.caidos-mas {
+  padding: 0 6px;
+}
+
+@media (hover: hover) {
+  .caidos-cliente:hover,
+  .caidos-cerrar:hover {
+    background: var(--paper-dim);
+  }
+}
+
+.caidos-cliente:active,
+.caidos-cerrar:active {
+  background: var(--paper-dim);
+}
+
+.caidos-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.caidos-acciones .bt {
+  height: var(--tap-s);
+  font-size: 0.867rem;
 }

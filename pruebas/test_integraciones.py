@@ -355,8 +355,10 @@ class IntegracionesTest(unittest.TestCase):
         self.assertEqual(data["conectadas"], 1)
         self.assertEqual(data["leido"], "2026-10-14T13:00:00Z")
         self.assertEqual(data["clientes"][str(a["id"])], {"estado": "online", "rx": -21.3, "cuando": "2026-10-14T13:00:00Z",
-                                                          "causa": None, "interfaz": "0/19/3"})
-        self.assertEqual((data["clientes"][str(c["id"])]["estado"], data["clientes"][str(c["id"])]["causa"]), ("offline", "LOS"))
+                                                          "causa": None, "interfaz": "0/19/3", "motivo": None, "nap": "P5C4"})
+        # Caído: con la causa en los tres grupos de los técnicos (sin luz, sin energía, sin causa) y su NAP de Wispro.
+        dc = data["clientes"][str(c["id"])]
+        self.assertEqual((dc["estado"], dc["causa"], dc["motivo"], dc["nap"]), ("offline", "LOS", "fibra", "P5C4"))
         self.assertNotIn(str(nadie["id"]), data["clientes"])
         # Solo con el panel: sin Wispro, por la ONT anotada.
         otra, _ = self.red_con_caja("Estados B")
@@ -370,6 +372,7 @@ class IntegracionesTest(unittest.TestCase):
         todas = self.ok("GET", "/api/integracion/estados?red=todas")
         self.assertGreaterEqual(todas["conectadas"], 2)
         self.assertEqual(todas["clientes"][str(b["id"])]["estado"], "online")
+        self.assertIsNone(todas["clientes"][str(b["id"])]["nap"])  # sin Wispro no hay NAP
         self.assertEqual(todas["clientes"][str(a["id"])]["estado"], "online")
         # Un usuario que no administra no pide todas, ni una red ajena.
         h = {"Host": "traza.ejemplo", "X-Usuario": "ana", "X-Redes": str(otra)}

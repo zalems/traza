@@ -1,12 +1,14 @@
 // Buscador: acepta coordenadas ("-26.1849, -58.1731"), el nombre de algo de la
-// red ("NAP-012", que se busca en lo ya cargado) o un texto que se consulta en
-// Nominatim (OpenStreetMap). Nominatim: una búsqueda por envío, nunca mientras
-// se escribe; es la condición de uso del servicio público.
+// red ("NAP-012", "pablo lezcano": se busca en lo ya cargado, y mientras se
+// escribe ya se ven las coincidencias) o un texto que se consulta en Nominatim
+// (OpenStreetMap). Nominatim: una búsqueda por envío, nunca mientras se escribe;
+// es la condición de uso del servicio público.
 
 const COORDS = /^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/;
 const MIN_INTERVAL_MS = 1100;
+const TECLEO_MS = 150;
 
-export function setupSearch({ map, maplibregl, config, buscarEnRed = () => [] }) {
+export function setupSearch({ map, maplibregl, config, buscarEnRed = () => [], filtrarClientes = null }) {
   const form = document.getElementById('search');
   const input = document.getElementById('search-input');
   const results = document.getElementById('search-results');
@@ -93,6 +95,20 @@ export function setupSearch({ map, maplibregl, config, buscarEnRed = () => [] })
       list.append(item);
     }
     const children = [list];
+    // Varios clientes (o uno): que el mapa muestre solo los que coinciden.
+    if (filtrarClientes && matches.some((m) => m.cliente)) {
+      const solo = document.createElement('button');
+      solo.type = 'button';
+      solo.className = 'search-more search-filtrar';
+      solo.textContent = 'Mostrar en el mapa solo estos clientes';
+      solo.addEventListener('click', () => {
+        marker?.remove();
+        closeResults();
+        input.blur();
+        filtrarClientes(query);
+      });
+      children.push(solo);
+    }
     if (geocoder) {
       const more = document.createElement('button');
       more.type = 'button';
@@ -140,6 +156,7 @@ export function setupSearch({ map, maplibregl, config, buscarEnRed = () => [] })
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    clearTimeout(tecleo);
     const query = input.value.trim();
     if (!query) {
       // La lupa sin nada escrito: lleva al campo (y, en el teléfono, lo despliega).
@@ -168,6 +185,22 @@ export function setupSearch({ map, maplibregl, config, buscarEnRed = () => [] })
 
     if (!geocoder) return showMessage('No hay nada con ese nombre en la red. Las coordenadas van como latitud, longitud: -26.1849, -58.1731');
     return searchAsPlace(query);
+  });
+
+  // Mientras se escribe: lo que coincide en la red (nunca Nominatim; eso, con Enter).
+  let tecleo = null;
+  input.addEventListener('input', () => {
+    clearTimeout(tecleo);
+    tecleo = setTimeout(() => {
+      const query = input.value.trim();
+      if (query.length < 2 || COORDS.test(query)) {
+        if (!results.hidden && !results.querySelector('.search-credit')) closeResults();
+        return;
+      }
+      const matches = buscarEnRed(query);
+      if (matches.length) showNetwork(matches, query);
+      else showMessage(geocoder ? 'Nada con ese nombre en la red. Enter: buscarlo como lugar.' : 'Nada con ese nombre en la red.');
+    }, TECLEO_MS);
   });
 
   input.addEventListener('focus', () => form.classList.add('abierto'));

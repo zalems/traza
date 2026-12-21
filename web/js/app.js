@@ -515,7 +515,13 @@ async function start() {
     $('ver-toda').addEventListener('click', () => herramientas.verTodaLaRed());
   }
 
-  setupSearch({ map, maplibregl, config, buscarEnRed: (texto) => herramientas?.buscarEnRed(texto) ?? [] });
+  setupSearch({
+    map,
+    maplibregl,
+    config,
+    buscarEnRed: (texto) => herramientas?.buscarEnRed(texto) ?? [],
+    filtrarClientes: (texto) => herramientas?.filtrarClientes(texto),
+  });
 
   if ('ResizeObserver' in window) {
     const observer = new ResizeObserver(() => {
