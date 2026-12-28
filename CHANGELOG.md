@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.25.0 · 28/12/2026
+
+La app de los técnicos también completa y cierra reclamos. Cambian la API y la app. El APK,
+la base y nginx no cambian.
+
+- **Cerrar un reclamo:** se escribe qué se hizo, con imágenes si hace falta, y se confirma. En
+  Wispro queda «Cerrado». Si tiene una orden abierta, avisa que primero hay que cerrarla.
+- **Lo escrito en un reclamo se agrega al final de su descripción**, con fecha, firma y enlace
+  a las imágenes: la API de Wispro no recibe comentarios ni imágenes de un ticket.
+- **Los reclamos finalizados siguen en la lista hasta que se cierran.** Al terminar la última
+  orden, Wispro pasa el reclamo a «Finalizado», y la app dejaba de mostrarlo.
+- **Notas de una orden:** se leen con la orden. Pedirlas aparte daba «respondió 500».
+
 ## 0.24.0 · 28/12/2026
 
 El técnico completa la orden desde la app y la cierra. Cambian la API, la app, el respaldo y

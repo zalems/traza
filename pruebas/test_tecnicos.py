@@ -139,7 +139,7 @@ class TecnicosTest(base.IntegracionesTest):
 
     def test_reclamos(self):
         d = self.ok("GET", f"/api/tecnicos/agenda?red={self.red('Reclamos')}")
-        self.assertEqual({r["numero"] for r in d["reclamos"]}, {1, 2})  # los cerrados y terminados no
+        self.assertEqual({r["numero"] for r in d["reclamos"]}, {1, 2, 4})  # los finalizados siguen hasta que se cierran
         r = next(x for x in d["reclamos"] if x["numero"] == 1)
         self.assertEqual(r["descripcion"], "Se corta & vuelve")  # sin etiquetas ni lo que traiga un script
         self.assertEqual((r["titulo"], r["tecnico"], r["cliente"]["contrato"]), ("Reclamo 1", "Franco Técnico", 405))
@@ -231,6 +231,7 @@ class CompletarTest(TecnicosTest):
         self.o = U(602)  # la orden 2: pendiente, de Nino, del reclamo 2
         w = self.wispro
         w.escritos.clear()
+        w.pedidos.clear()
         self.antes = [dict(x) for x in ORDENES]
         w.rutas["/order/feedback_kinds"] = lambda q, h: (200, {"status": 200, "data": [
             {"id": U(811), "name": "Finalizada", "default": True}, {"id": U(812), "name": "Otro", "default": True}]})
@@ -262,10 +263,73 @@ class CompletarTest(TecnicosTest):
         return self.ok("GET", f"/api/tecnicos/orden?red={self.r}&orden={orden or self.o}")
 
     def test_ver_lo_cargado(self):
+        # Las de una orden abierta vienen con la orden; Wispro contestó 500 al pedirlas aparte.
+        next(x for x in ORDENES if x["id"] == self.o)["feedbacks"] = [
+            {"id": U(821), "body": "<p>Fui y no había nadie</p>", "created_at": "2026-12-28T09:00:00.000-03:00"}]
         d = self.ver()
         self.assertEqual((d["errores"], d["abierta"], d["fotos"]), ([], True, []))
+        self.assertEqual(self.wispro.contar(f"/order/orders/{self.o}/feedbacks"), 0)
         self.assertEqual(d["notas"], [{"id": U(821), "texto": "Fui y no había nadie", "cuando": "2026-12-28T09:00:00.000-03:00"}])
         self.assertEqual(self.pedir("GET", f"/api/tecnicos/orden?red={self.r}&orden=../../etc")[0], 400)
+
+    def test_notas_que_wispro_no_entrega(self):
+        cerrada = U(604)
+        pedidos = []
+        self.wispro.rutas[f"/order/orders/{cerrada}/feedbacks"] = lambda q, h: (pedidos.append(q), (500, {"message": "Server error"}))[1]
+        d = self.ver(cerrada)
+        self.assertEqual((d["notas"], d["errores"]), ([], ["Wispro no entregó las notas de esta orden: se ven en Wispro."]))
+        self.assertEqual(pedidos, [{}])  # sin paginar
+
+    def reclamo_falso(self, n):
+        r = next(x for x in RECLAMOS if x["public_id"] == n)
+        antes = dict(r)
+        self.addCleanup(lambda: (r.clear(), r.update(antes)))
+        self.wispro.consultas.clear()
+
+        def put(c):
+            r.update({k: v for k, v in c.items() if k in ("state", "description")})
+            return 200, {"status": 200, "data": dict(r)}
+
+        self.wispro.escrituras[("PUT", f"/help_desk/issues/{r['id']}")] = put
+        return r
+
+    def test_cerrar_un_reclamo(self):
+        r = self.reclamo_falso(4)  # «finalizado»: falta cerrarlo
+        self.assertEqual(self.foto(orden=r["id"])[0], 201)
+        datos = {"red": self.r, "reclamo": r["id"], "texto": "Se cambió <la> ONT", "tecnico": U(502)}
+        self.assertEqual(self.pedir("POST", "/api/tecnicos/terminar", {**datos, "texto": " "})[0], 400)
+        self.ok("POST", "/api/tecnicos/terminar", datos)
+        (metodo, ruta, c), = self.wispro.escritos
+        self.assertEqual((metodo, ruta, c["state"]), ("PUT", f"/help_desk/issues/{r['id']}", "closed"))
+        self.assertEqual(self.wispro.consultas, [{"state": ["closed"]}])  # la referencia lo pide en la dirección
+        self.assertTrue(c["description"].startswith("Sin internet\n\n"), c)  # lo que había sigue
+        self.assertIn("Se cambió <la> ONT", c["description"])
+        self.assertIn("Nino Técnico, desde la app (usuario ana)", c["description"])
+        self.assertIn(f"/app/#reclamos/{r['id']}/{self.r}", c["description"])
+        d = self.ok("GET", f"/api/tecnicos/agenda?red={self.r}")
+        self.assertNotIn(4, [x["numero"] for x in d["reclamos"]])
+        self.assertEqual(self.pedir("POST", "/api/tecnicos/terminar", datos)[0], 409)
+
+    def test_nota_en_un_reclamo_con_html(self):
+        r = self.reclamo_falso(1)
+        self.ok("POST", "/api/tecnicos/nota", {"red": self.r, "reclamo": r["id"], "texto": "a <b> c\nd"})
+        c = self.wispro.escritos[0][2]
+        self.assertNotIn("state", c)
+        self.assertTrue(c["description"].startswith("<p>Se corta &amp; vuelve</p>"))
+        self.assertIn("a &lt;b&gt; c<br>d", c["description"])
+
+    def test_reclamo_con_una_orden_abierta(self):
+        r = self.reclamo_falso(2)
+        st, d = self.pedir("POST", "/api/tecnicos/terminar", {"red": self.r, "reclamo": r["id"], "texto": "Listo"})
+        self.assertEqual((st, self.wispro.escritos), (409, []))
+        self.assertIn("orden 2", d["error"])
+
+    def test_reclamo_que_wispro_no_cierra(self):
+        r = self.reclamo_falso(4)
+        self.wispro.escrituras[("PUT", f"/help_desk/issues/{r['id']}")] = lambda c: (200, {"status": 200, "data": {}})
+        st, d = self.pedir("POST", "/api/tecnicos/terminar", {"red": self.r, "reclamo": r["id"], "texto": "Listo"})
+        self.assertEqual(st, 502)
+        self.assertIn("sigue abierto", d["error"])
 
     def test_nota(self):
         self.ok("POST", "/api/tecnicos/nota", {"red": self.r, "orden": self.o, "texto": " Cambié el conector ", "tecnico": U(502)})

@@ -1,5 +1,5 @@
 // La app de los técnicos: órdenes, reclamos, clientes y caídas, para mirar desde el teléfono.
-// Lee /api/tecnicos/… y /api/olt/caidas; lo único que escribe es lo de una orden (trabajo.js).
+// Lee /api/tecnicos/… y /api/olt/caidas; lo único que escribe es lo de una orden o un reclamo (trabajo.js).
 import { duracion, filtrar, ordenar } from '../js/caidas.js';
 import { detalleCaida } from '../js/causas.js';
 import { comoLlegar, datosCliente as filasCliente, datosOrden, datosReclamo, deTecnico, fecha, leerRuta, porDia, ruta, senal, telefono,
@@ -216,11 +216,12 @@ function avisos() {
   return [estado.fallas[de], ...(estado[de]?.errores ?? [])].filter(Boolean).map((t) => el('p', { class: 'aviso', role: 'status' }, t));
 }
 
-// La orden que se ve, para completarla; si ya no está pendiente, solo se muestra lo que tiene cargado.
-function ordenAbierta() {
-  if (estado.seccion !== 'ordenes' || estado.id === null || estado.red === null || !estado.agenda) return null;
-  const o = estado.agenda.ordenes.find((x) => String(x.id) === estado.id);
-  return { id: estado.id, red: estado.red, abierta: Boolean(o), numero: o?.numero, tecnico: o?.tecnico_id };
+// La orden o el reclamo que se ve, para completarlo; si ya no está abierto, solo se muestra lo que tiene cargado.
+function loAbierto() {
+  const { seccion, id, red, agenda } = estado;
+  if (!['ordenes', 'reclamos'].includes(seccion) || id === null || red === null || !agenda) return null;
+  const x = agenda[seccion].find((y) => String(y.id) === id);
+  return { que: seccion === 'ordenes' ? 'orden' : 'reclamo', id, red, abierta: Boolean(x), numero: x?.numero, tecnico: x?.tecnico_id, reclamo: x?.reclamo };
 }
 const mostrarTrabajo = armarTrabajo({
   pedir: leer, el,
@@ -229,14 +230,18 @@ const mostrarTrabajo = armarTrabajo({
   alCerrar: (o) => {
     estado.cerradas.add(o.id);
     sinCerradas();
-    estado.mensaje = `Orden ${o.numero ?? ''} cerrada.`;
+    estado.mensaje = o.que === 'reclamo' ? `Reclamo ${o.numero ?? ''} cerrado.`
+      : `Orden ${o.numero ?? ''} cerrada.${o.reclamo ? ` El reclamo ${o.reclamo} sigue en Reclamos hasta que se cierre.` : ''}`;
     setTimeout(() => { estado.mensaje = ''; dibujar(); }, 15000);
     volver();
     cargar(true);
   },
+  alAnotar: () => cargar(true),
 });
 // Una lectura que venía de antes del cierre todavía puede traerla.
-const sinCerradas = () => { if (estado.agenda) estado.agenda.ordenes = estado.agenda.ordenes.filter((o) => !estado.cerradas.has(o.id)); };
+const sinCerradas = () => {
+  for (const s of estado.agenda ? ['ordenes', 'reclamos'] : []) estado.agenda[s] = estado.agenda[s].filter((x) => !estado.cerradas.has(x.id));
+};
 
 function dibujar() {
   const abierto = estado.id !== null;
@@ -257,7 +262,7 @@ function dibujar() {
     const n = b.querySelector('b');
     if (n) n.textContent = cuantos[b.dataset.ir] ?? '';
   }
-  mostrarTrabajo(ordenAbierta());
+  mostrarTrabajo(loAbierto());
   $('lista').replaceChildren(...(estado.mensaje && !abierto ? [el('p', { class: 'aviso bueno', role: 'status' }, estado.mensaje)] : []), ...avisos(), ...(abierto ? detalle() : cuerpo()).filter(Boolean));
 }
 
