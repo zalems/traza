@@ -128,6 +128,7 @@ Uso:
 """
 
 import argparse
+import base64
 import contextlib
 import errno
 import fcntl
@@ -3348,9 +3349,13 @@ class Acs:
         d = self.pedir("GET", f"/api/v2/devices/{quote(serie, safe='')}/wifi")
         if not isinstance(d, dict):
             raise IntegracionError("respondió algo inesperado")
+        def id_de(r):  # varios modelos vienen sin id: es la ruta escrita en base64 («1,5» = LANDevice.1, WLANConfiguration.5)
+            m = re.fullmatch(r"InternetGatewayDevice\.LANDevice\.(\d+)\.WLANConfiguration\.(\d+)\.?", str(r.get("path") or ""))
+            return r.get("id") or (base64.b64encode(f"{m[1]},{m[2]}".encode()).decode() if m else None)
+
         redes = []
         for clave, banda in (("2.4", "2.4"), ("5.8", "5")):
-            suyas = [r for r in d.get(clave) or [] if isinstance(r, dict) and r.get("id") and not r.get("isMesh")]
+            suyas = [{**r, "id": id_de(r)} for r in d.get(clave) or [] if isinstance(r, dict) and id_de(r) and not r.get("isMesh")]
             suyas.sort(key=lambda r: [int(n) for n in re.findall(r"\d+", str(r.get("path") or ""))])
             principal = next((r for r in suyas if r.get("enable") is not False), None)
             redes += [{"id": str(r["id"]), "banda": banda, "ssid": str(r.get("ssid") or ""), "clave": r.get("password") or None, "reglas": r.get("passwordRules"),
@@ -5971,7 +5976,7 @@ class Integraciones:
             except IntegracionError as err:
                 fallas.append(f"La red de {r['banda']} GHz no se cambió: el ACS {err}.".replace(clave, "(la clave)"))
         fin = time.monotonic() + WIFI_ESPERA
-        faltan, dudas = dict(quiere), set()
+        faltan, dudas = dict(quiere), False
         while faltan:
             time.sleep(WIFI_CADA)
             try:
@@ -5982,14 +5987,13 @@ class Integraciones:
                 hay = ahora.get(i)
                 if hay is None or hay["ssid"] != ssid or (hay["clave"] is not None and hay["clave"] != clave):
                     continue
-                if hay["clave"] is None and r["ssid"] == ssid:
-                    dudas.add(i)  # el ACS no muestra la clave y el nombre era el mismo: no hay qué comparar
+                dudas = dudas or hay["clave"] is None  # el nombre está, la clave no se puede comparar
                 del faltan[i]
             if faltan and time.monotonic() > fin:
                 fallas.append("El ACS recibió el cambio, pero la ONT todavía no lo confirmó. Si está prendida, probá conectarte con la clave nueva.")
                 break
         if dudas and not faltan:
-            fallas.append("El cambio se mandó, pero el ACS no deja ver la clave: probá conectarte con la nueva.")
+            fallas.append("El ACS ya muestra el nombre, pero de esta ONT no deja ver la clave: probá conectarte con la nueva.")
         return " ".join(fallas) or None
 
     def clientes_tecnicos(self, red_id: int, texto: str) -> dict:

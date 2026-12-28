@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.27.1 · 28/12/2026
+
+- **WiFi en más modelos de ONT.** En los IC405WSG, HG8245W5, HG8245W5-6T, HG8245H5 y HG8546M el ACS
+  informa las redes sin su identificador, y la app decía que no había ninguna prendida.
+- Si el ACS no deja ver la clave de una ONT, la app avisa que hay que probar la conexión: ya no
+  da el cambio por confirmado solo por el nombre.
+- Si el ACS no informa el WiFi de una ONT (pasa con las HS8145X6), la app dice eso y no que está apagado.
+
+Cambian la API y la app. El APK, la base y nginx no cambian.
+
 ## 0.27.0 · 28/12/2026
 
 Cambiar el WiFi de una ONT desde la app de los técnicos, por el ACS. Cambian la API y la app. El

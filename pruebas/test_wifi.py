@@ -33,7 +33,7 @@ class FalsoAcs(base.Falso):
     def __init__(self):
         super().__init__("ACS")
         self.tokens, self.acepta, self.tarda, self.esta, self.muestra_clave = [], True, 0.2, True, True
-        self.rechaza, self.steering, self.en_linea, self.ip = set(), False, True, "10.46.0.57"
+        self.rechaza, self.steering, self.en_linea, self.ip, self.sin_id = set(), False, True, "10.46.0.57", False
         self.reglas_clave = {"minLength": 8, "maxLength": 63, "requireNumbers": True, "requireUppercase": True, "requireLowercase": True,
                              "requireSpecialChars": False, "forbiddenChars": ["?", "\""]}
         self.reglas_nombre = {"minLength": 1, "maxLength": 32, "allowWhiteSpace": True, "forbiddenChars": ["ñ", "%"]}
@@ -74,6 +74,8 @@ class FalsoAcs(base.Falso):
 
     def ver_wifi(self, q):
         redes = [{**r, "password": r["password"] if self.muestra_clave else ""} for r in self.wifi.values()]
+        if self.sin_id:  # así viene el IC405WSG y otros modelos (salida real del 28/12/2026): sin id, clave ni sus reglas
+            redes = [{k: v for k, v in r.items() if k not in ("id", "password", "passwordRules")} for r in redes]
         d = {b: [r for r in redes if r["bandWidth"] == b] for b in ("2.4", "5.8")}
         d["ssidRules"] = self.reglas_nombre
         return 200, {**d, "bandSteering": {"enabled": True}} if self.steering else d
@@ -147,6 +149,19 @@ class WifiTest(altas.AltasTest):
         self.assertIn("espacios", self.cambiar()[1]["error"])
         self.assertEqual(self.parches(), [])
 
+    def test_modelo_que_viene_sin_id(self):
+        self.acs.sin_id = True
+        d = self.ver_wifi()
+        self.assertEqual([(r["banda"], r["nombre"], r["principal"]) for r in d["redes"]], [("2.4", "HUAWEI-1", True), ("2.4", "Visitas", False), ("5", "HUAWEI-1-5G", True)])
+        self.assertEqual(d["reglas"], "De 8 a 63 caracteres.")
+        self.assertEqual(self.cambiar()[0], 202)
+        d = self.al_terminar()
+        self.assertEqual([i for i, _ in self.parches()], [self.acs.idd(1), self.acs.idd(5)])
+        self.assertEqual({r["nombre"] for r in d["redes"] if r["principal"]}, {"Casa Ríos"})
+        # el nombre se ve cambiado, la clave no se puede ver: no se da por confirmada
+        self.assertFalse(d["confirmado"])
+        self.assertIn("no deja ver la clave", d["falla"])
+
     def test_solo_quien_administra(self):
         self.assertEqual(self.con_redes(f"/api/tecnicos/wifi?red={self.r}&contrato=957", str(self.r))[0], 403)
 
@@ -181,12 +196,9 @@ class WifiTest(altas.AltasTest):
     def test_el_acs_no_muestra_la_clave(self):
         self.acs.muestra_clave = False
         self.cambiar()
-        d = self.al_terminar()
-        self.assertEqual((d["falla"], d["confirmado"]), (None, True))
-        self.cambiar(clave="OtraClave99")  # mismo nombre: no hay cómo comprobarlo
-        d = self.al_terminar()
+        d = self.al_terminar()  # el nombre nuevo se ve, pero no hay cómo comprobar la clave
         self.assertFalse(d["confirmado"])
-        self.assertIn("clave", d["falla"])
+        self.assertIn("no deja ver la clave", d["falla"])
 
     def test_una_banda_rechazada(self):
         self.acs.rechaza.add(self.acs.idd(5))
