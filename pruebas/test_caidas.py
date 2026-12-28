@@ -80,6 +80,15 @@ class DetectorTest(unittest.TestCase):
         self.assertEqual((c["fin"], c["cierre"]), (T0 + 180, "volvio"))
         self.assertEqual([t for t, _ in self.log()], ["abre", "cierra"])
 
+    def test_caida_que_resulta_cortada(self):
+        # Ya caída (LOS) al empezar a mirar; después se ve que está desactivada en la OLT: el mismo corte pasa a
+        # «corte», sin abrir otro ni avisar de nuevo.
+        self.pasar([ont("A", False, T0 - 86400, "LOS")], T0)
+        self.pasar([ont("A", False, T0 - 86400, "desactivada en la OLT (antes: LOS)")], T0 + 60)
+        (c,) = self.cortes()
+        self.assertEqual((c["motivo"], c["causa"], c["fin"]), ("corte", "desactivada en la OLT (antes: LOS)", None))
+        self.assertEqual(len(self.log()), 1)
+
     def test_r2_hora_de_la_olt_vieja_o_rara(self):
         # Si la hora de caída de la OLT es anterior a la foto (o del futuro), el inicio es la lectura.
         self.pasar([ont("A", True, T0 - 9000, "LOS")], T0)

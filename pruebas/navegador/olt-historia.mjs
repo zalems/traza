@@ -21,7 +21,7 @@ const pie = await texto(page, '#olt .olt-bloque:has(.grafico) .olt-nota');
 comprobar(/Ahora 47 de 66\. El mínimo del lapso: 4[0-9] \(/.test(pie), `el pie de la curva: ${pie}`);
 const recientes = await page.locator('#olt .olt-reciente').allTextContents();
 comprobar(recientes.length === 3 && /PON 0\/2\/0 · cayó 1 ONT \(sin energía\)/.test(recientes[0].replace(/\s+/g, ' ')), `lo que cayó y volvió: ${recientes.length}`);
-comprobar(/cayeron 7 ONT \(sin luz\)/.test(recientes[2]) && /volvieron 7 ONT/.test(recientes[1]), 'la caída de ayer y su vuelta');
+comprobar(/cayeron 7 ONT \(LOS\)/.test(recientes[2]) && /volvieron 7 ONT/.test(recientes[1]), 'la caída de ayer y su vuelta');
 await page.locator('#olt .olt-lapsos button', { hasText: '7 días' }).first().click();
 await page.waitForFunction(() => /^\d+\/\d+$/.test(document.querySelector('#olt .grafico-eje span')?.textContent ?? ''));
 comprobar(true, 'con 7 días el eje pasa a fechas');

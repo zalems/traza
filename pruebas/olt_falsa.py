@@ -142,6 +142,14 @@ class OltFalsa:
             o = self.onts[self.indice_de(sn)]
             o.update({"en_linea": False, "causa": causa, "cayo": cuando or time.time()})
 
+    def desactivar(self, sn, si=True):
+        """Desactivan la ONT en la OLT (ont deactivate): queda fuera de línea, con la causa que tenía."""
+        with self.candado:
+            o = self.onts[self.indice_de(sn)]
+            o["desactivada"] = si
+            if si:
+                o["en_linea"] = False
+
     def volver(self, sn):
         with self.candado:
             self.onts[self.indice_de(sn)]["en_linea"] = True
@@ -231,6 +239,7 @@ class OltFalsa:
         for indice, o in onts.items():
             poner(f"{XPON}.43.1.3.{indice}", texto(o["sn"]))
             poner(f"{XPON}.43.1.9.{indice}", texto(o["descripcion"]))
+            poner(f"{XPON}.46.1.1.{indice}", entero(2 if o.get("desactivada") else 1))
             poner(f"{XPON}.46.1.15.{indice}", entero(1 if o["en_linea"] else 2))
             poner(f"{XPON}.46.1.20.{indice}", entero(o["distancia"] if o["en_linea"] else -1))
             poner(f"{XPON}.46.1.23.{indice}", texto(self._fecha(o["cayo"])))

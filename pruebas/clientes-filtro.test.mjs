@@ -70,15 +70,17 @@ assert.deepEqual(ids(C.elegir(clientes, estados, { modo: 'fibra', texto: '0/13/3
 assert.deepEqual(ids(C.elegir(clientes, null, { modo: 'caidos' })), []);
 
 // Las cuentas para los botones.
-assert.deepEqual(C.cuentas(estados), { caidos: 3, fibra: 1, energia: 1, otra: 1 });
-assert.deepEqual(C.cuentas(null), { caidos: 0, fibra: 0, energia: 0, otra: 0 });
+assert.deepEqual(C.cuentas(estados), { caidos: 3, fibra: 1, energia: 1, corte: 0, otra: 1 });
+assert.deepEqual(C.cuentas(null), { caidos: 0, fibra: 0, energia: 0, corte: 0, otra: 0 });
+assert.deepEqual(ids(C.elegir([1, 2], new Map([[1, { estado: 'offline', motivo: 'corte' }], [2, { estado: 'offline', motivo: 'otra' }]]), { modo: 'corte' })), [1]);
 
 // Las NAP que coinciden con lo escrito (para que se vea si «NAP 12» agarró también la 120).
 assert.deepEqual(C.napsQueCoinciden(estados, 'nap 12'), ['NAP 12', 'NAP 120']);
 
 // El texto del resultado.
 assert.equal(C.resumen(3, { modo: 'caidos' }), '3 clientes caídos');
-assert.equal(C.resumen(1, { modo: 'fibra', texto: 'NAP 12' }), '1 cliente sin luz · NAP 12');
+assert.equal(C.resumen(1, { modo: 'fibra', texto: 'NAP 12' }), '1 cliente con LOS · NAP 12');
+assert.equal(C.resumen(4, { modo: 'corte' }), '4 clientes cortados');
 assert.equal(C.resumen(2, { texto: '-27' }), '2 clientes con −27 dBm o menos');
 assert.equal(C.resumen(1, { texto: 'lezcano' }), '1 cliente · lezcano');
 assert.equal(C.resumen(0, { modo: 'energia' }), 'Ningún cliente sin energía');

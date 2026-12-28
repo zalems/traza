@@ -1,4 +1,4 @@
-// Qué clientes se ven en el mapa: los caídos (todos o por su causa) y lo que se escribe
+// Qué clientes se ven en el mapa: los caídos (todos o por su causa: LOS, sin energía, cortados, sin causa) y lo que se escribe
 // en el casillero: una potencia (-27: los que reciben eso o menos), un puerto PON
 // (0/13/2) o un texto libre que busca en la NAP y en el cliente (nombre, calle,
 // contrato), sin importar acentos, mayúsculas ni el orden de las palabras.
@@ -65,7 +65,7 @@ export function elegir(clientes, estados, { modo = '', texto = '' } = {}, textoD
 }
 
 export function cuentas(estados) {
-  const n = { caidos: 0, fibra: 0, energia: 0, otra: 0 };
+  const n = { caidos: 0, fibra: 0, energia: 0, corte: 0, otra: 0 };
   for (const e of estados?.values() ?? []) {
     if (!caido(e)) continue;
     n.caidos += 1;
@@ -80,7 +80,7 @@ export function napsQueCoinciden(estados, texto) {
   return [...nombres].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
 }
 
-const MODO = { caidos: ['caído', 'caídos'], fibra: ['sin luz'], energia: ['sin energía'], otra: ['sin causa'] };
+const MODO = { caidos: ['caído', 'caídos'], fibra: ['con LOS'], energia: ['sin energía'], corte: ['cortado', 'cortados'], otra: ['sin causa'] };
 
 export function resumen(n, { modo = '', texto = '' } = {}) {
   let t = n === 0 ? 'Ningún cliente' : n === 1 ? '1 cliente' : `${n} clientes`;

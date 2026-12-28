@@ -440,7 +440,8 @@ export function setupEquipos({ h, boton, grafico, toast, redVista, nombreRed, da
     const partes = [];
     if (puerto.tipo === 'pon') {
       const caidas = p ? p.onts - p.en_linea : 0;
-      const causas = p ? [p.fibra ? `${p.fibra} sin luz` : null, p.energia ? `${p.energia} sin energía` : null].filter(Boolean).join(', ') : '';
+      const causas = p ? [p.fibra ? `${p.fibra} LOS` : null, p.energia ? `${p.energia} sin energía` : null,
+        p.cortadas ? `${p.cortadas} por corte` : null].filter(Boolean).join(', ') : '';
       const modulo = [Number.isFinite(puerto.tx) ? `emite ${dbTexto(puerto.tx)} dBm` : null,
         Number.isFinite(puerto.temperatura) ? `${Math.round(puerto.temperatura)} °C` : null,
         Number.isFinite(puerto.tension) ? `${String(puerto.tension).replace('.', ',')} V` : null,
