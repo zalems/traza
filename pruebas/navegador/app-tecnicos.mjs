@@ -45,6 +45,7 @@ let falla = false;
 let sinSenal = false;
 const [fotos, subidas, escritos] = [[], [], []];
 let altas = { habilitado: false, altas: [], errores: [] };
+let wifi = { estado: 'no_esta', redes: [], una_sola: false, haciendo: false, falla: null, confirmado: null };
 let alta = null; // lo que contesta el servidor del contrato 957
 async function pagina(ancho = 390, claro = false) {
   const ctx = await browser.newContext({ viewport: { width: ancho, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, locale: 'es-AR' });
@@ -73,6 +74,12 @@ async function pagina(ancho = 390, claro = false) {
       return json(200, { ok: true });
     }
     if (u.pathname === '/api/tecnicos/altas') return json(200, altas);
+    if (u.pathname === '/api/tecnicos/wifi' && metodo === 'POST') {
+      escritos.push([u.pathname, route.request().postDataJSON()]);
+      wifi = { ...wifi, haciendo: true, falla: null };
+      return json(202, { haciendo: true });
+    }
+    if (u.pathname === '/api/tecnicos/wifi') return json(200, wifi);
     if (u.pathname === '/api/tecnicos/alta/onts') return json(200, { onts: [{ serie: 'HWTC11112222', interfaz: '0/15/0' }, { serie: 'HWTC33334444', interfaz: '0/13/2' }] });
     if (u.pathname === '/api/tecnicos/alta/nap') { escritos.push([u.pathname, route.request().postDataJSON()]); alta.nap = 'NAP-089'; return json(200, { ok: true }); }
     if (u.pathname === '/api/tecnicos/alta' && metodo === 'POST') {
@@ -316,7 +323,45 @@ await v.click('#guardar-nap');
 await v.waitForFunction(() => /Caja NAP: NAP-089/.test(document.querySelector('#alta').textContent));
 comprobar(escritos.at(-1)[1].nap === 'nap89', 'la caja NAP');
 await v.screenshot({ path: `${CAPTURAS}app-alta-lista.png`, fullPage: true });
-comprobar(!/null|undefined|NaN/.test(await v.textContent('body')), 'sin valores sueltos en el alta');
+comprobar(!/null|undefined|false|NaN/.test(await v.textContent('body')), 'sin valores sueltos en el alta');
+
+// El WiFi, al terminar el alta.
+comprobar(/asignale el WisproBOX/.test(await v.textContent('#wifi')), 'dice cómo poner la ONT en el ACS');
+await v.screenshot({ path: `${CAPTURAS}app-wifi-falta.png`, fullPage: true });
+wifi = { ...wifi, estado: 'listo', reglas: 'De 8 a 63 caracteres, con un número y una mayúscula.', ont: { en_linea: true, visto: enHoras(0), tomo_la_ip: true }, redes: [{ banda: '2.4', nombre: 'HUAWEI-1', activa: true, principal: true }, { banda: '2.4', nombre: 'Visitas', activa: false, principal: false },
+  { banda: '5', nombre: 'HUAWEI-1-5G', activa: true, principal: true }] };
+await v.click('text=Buscar de nuevo');
+await v.waitForSelector('#wifi-nombre');
+comprobar(/HUAWEI-1-5G/.test(await v.textContent('#wifi')) && !/Visitas/.test(await v.textContent('#wifi')), 'las redes prendidas de la ONT');
+await v.fill('#wifi-nombre', 'Casa Ríos');
+await v.fill('#wifi-clave', 'corta');
+await v.click('#cambiar-wifi');
+comprobar(escritos.at(-1)[0] !== '/api/tecnicos/wifi' && /de 8 a 63/.test(await v.textContent('#aviso-wifi')), 'una clave corta no se manda');
+await v.fill('#wifi-clave', 'Clave1234');
+await v.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+await v.waitForTimeout(400);
+comprobar(await v.inputValue('#wifi-clave') === 'Clave1234', 'la relectura no borra lo que se escribe');
+comprobar(await v.isChecked('#wifi-aparte') && /ya tomó su IP/.test(await v.textContent('#wifi')), 'la de 5 GHz sigue con su nombre aparte y se ve si tomó la IP');
+comprobar(await entra(v), 'el WiFi entra en 390 px');
+await v.screenshot({ path: `${CAPTURAS}app-wifi.png`, fullPage: true });
+await v.click('#cambiar-wifi');
+await v.waitForFunction(() => /Cambiando el WiFi/.test(document.querySelector('#wifi').textContent));
+comprobar(JSON.stringify(escritos.at(-1)[1]) === JSON.stringify({ red: 2, contrato: 957, nombre: 'Casa Ríos', clave: 'Clave1234', nombre5: 'Casa Ríos-5G' }), 'manda el nombre y la clave');
+wifi = { ...wifi, haciendo: false, confirmado: true, redes: wifi.redes.map((r) => ({ ...r, nombre: 'Casa Ríos' })) };
+await v.waitForFunction(() => /ya tiene el WiFi nuevo/.test(document.querySelector('#wifi').textContent), null, { timeout: 12000 });
+comprobar(!/Clave1234/.test(await v.content()) && !(await v.evaluate(() => JSON.stringify({ ...localStorage }))).includes('Clave1234'), 'la clave no queda en la pantalla ni en el teléfono');
+await v.screenshot({ path: `${CAPTURAS}app-wifi-listo.png`, fullPage: true });
+await v.goto(`${BASE}/app/#clientes/391`);
+await v.waitForSelector('#wifi-nombre');
+comprobar(await v.locator('#wifi .aviso').count() === 0, 'también desde la ficha del cliente, sin avisos de antes');
+wifi = { ...wifi, ont: { en_linea: false, visto: enHoras(-50), tomo_la_ip: false } };
+await v.click('#actualizar');
+await v.waitForFunction(() => /no se comunica con el ACS desde/.test(document.querySelector('#wifi').textContent));
+comprobar(true, 'avisa si la ONT no se comunica');
+wifi = { ...wifi, estado: 'sin_acs', redes: [] };
+await v.goto(`${BASE}/app/#clientes/392`);
+await v.waitForFunction(() => /Pereyra/.test(document.querySelector('main').textContent) && !document.querySelector('#wifi').textContent);
+comprobar(true, 'sin ACS no aparece');
 await browser.close();
 servidor.close();
 terminar(errores.filter((e) => /app\//.test(e) || !/maplibre|webgl/i.test(e)));

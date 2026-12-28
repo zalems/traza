@@ -7,7 +7,7 @@ const $ = (id) => document.getElementById(id);
 const SENAL = { hecho: '✓', haciendo: '…', sigue: '→', falta: '' };
 const DICE = { hecho: 'hecho', haciendo: 'en curso', sigue: 'sigue este', falta: 'pendiente' };
 
-export function armarAlta({ pedir, el, fichaCliente, alCambiar }) {
+export function armarAlta({ pedir, el, fichaCliente, alCambiar, alVer }) {
   let cual = null; // { red, contrato }
   let alta = null;
   let onts = null; // null: sin buscar
@@ -99,6 +99,7 @@ export function armarAlta({ pedir, el, fichaCliente, alCambiar }) {
       if (!esta(c)) return;
       alta = d;
       if (antes && antes !== d.paso) alCambiar();
+      alVer(c.contrato, d.paso);
     } catch (err) {
       if (!esta(c)) return;
       aviso = err.message;
