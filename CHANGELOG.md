@@ -1,5 +1,14 @@
 # Cambios
 
+## 0.22.1 · 28/12/2026
+
+La app de los técnicos con el Wispro real. Cambian la API y la app. Sin cambios en la base.
+
+- **Órdenes de alta:** apuntan a un prospecto, no a un contrato, y salían «Sin cliente
+  vinculado». Ahora muestran el nombre, el teléfono, la dirección y «Cómo llegar» del
+  interesado, y dicen que todavía no tiene contrato. Si el prospecto ya tiene contrato, se
+  muestra la ficha del contrato. Si Wispro no entrega los prospectos, el resto se ve igual.
+
 ## 0.22.0 · 28/12/2026
 
 La app de los técnicos, primera etapa: consulta desde el teléfono, en `/app/`. No escribe
@@ -18,8 +27,8 @@ cambios en la base.
   probó todavía en un teléfono.
 - **Entrada:** sin sesión, `/app/` lleva a la página de entrada y vuelve a la app.
 - `herramientas/muestras-tecnicos.py`: muestra cómo responde Wispro a órdenes, reclamos y
-  empleados, sin datos personales. **Falta correrlo:** la referencia de Wispro no trae un
-  ejemplo de las órdenes y esto se probó contra un Wispro falso.
+  empleados, sin datos personales. Se corrió con el
+  Wispro real el 28/12: los campos son los esperados.
 
 ## 0.21.0 · 28/12/2026
 

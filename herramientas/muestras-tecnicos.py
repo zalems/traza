@@ -14,7 +14,8 @@ import os
 import sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RUTAS = ("/order/orders", "/installation_orders", "/help_desk/issues", "/help_desk/categories", "/employees")
+RUTAS = ("/order/orders", "/installation_orders", "/help_desk/issues", "/help_desk/categories", "/employees",
+         "/sale_desk/prospects", "/sale_desk/leads")
 VALORES = {"state", "status", "result", "kind", "ticketable_type", "orderable_type"}  # listas cerradas de Wispro
 
 

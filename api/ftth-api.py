@@ -2979,8 +2979,9 @@ class DatosWispro:
 
 
 # ------------------------------------------------- la app de los técnicos
-# Las órdenes y los reclamos de Wispro, solo para mirar. La referencia de Wispro no muestra una
-# respuesta real de /order/orders: lo que falte o venga distinto queda en None y no voltea la lista.
+# Las órdenes y los reclamos de Wispro, solo para mirar. La orden de un alta apunta a un prospecto
+# (/sale_desk/prospects) y su nombre y teléfono están en el interesado (/sale_desk/leads, por lead_id).
+# Lo que falte o venga distinto queda en None y no voltea la lista.
 
 VIVE_AGENDA = 60  # s
 MAX_FICHAS = 30
@@ -3015,7 +3016,9 @@ class DatosAgenda:
         self.avisos = []
         pedidos = {"los empleados": [_HILOS_WISPRO.submit(w.todo, "/employees")],
                    "las órdenes": [_HILOS_WISPRO.submit(w.todo, "/order/orders", status_eq=e) for e in ORDEN_ABIERTA],
-                   "los reclamos": [_HILOS_WISPRO.submit(w.todo, "/help_desk/issues")]}
+                   "los reclamos": [_HILOS_WISPRO.submit(w.todo, "/help_desk/issues")],
+                   "los prospectos": [_HILOS_WISPRO.submit(w.todo, "/sale_desk/prospects")],
+                   "los interesados": [_HILOS_WISPRO.submit(w.todo, "/sale_desk/leads")]}
         leido, falla = {}, None
         for nombre, tareas in pedidos.items():
             try:
@@ -3030,6 +3033,8 @@ class DatosAgenda:
         ordenes = {o.get("id"): o for o in leido.get("las órdenes", []) if o.get("state") in ORDEN_ABIERTA}
         self.ordenes = list(ordenes.values())
         self.reclamos = leido.get("los reclamos", [])
+        self.prospectos = {p["id"]: p for p in leido.get("los prospectos", []) if p.get("id")}
+        self.interesados = {x["id"]: x for x in leido.get("los interesados", []) if x.get("id")}
 
 
 def reclamo_abierto(r: dict) -> bool:
@@ -3092,18 +3097,30 @@ class FichasTecnicos:
         return None
 
 
+def ficha_prospecto(p: dict, interesado: dict) -> dict:
+    """La ficha de quien todavía no tiene contrato: la orden de un alta apunta al prospecto."""
+    g = p.get("gps_point") if isinstance(p.get("gps_point"), dict) else {}
+    calle = " ".join(str(x).strip() for x in (g.get("street"), g.get("number")) if x not in (None, ""))
+    lugar = ", ".join(x for x in (calle, str(g.get("city") or "").strip()) if x)
+    return {"prospecto": True, "nombre": texto_corto(interesado.get("name"), 120), "contrato": None, "estado": None, "direccion": texto_corto(lugar, 200),
+            "telefono": telefono_de(interesado), "ubicacion": ubicacion(g.get("latitude"), g.get("longitude")), "nap": None, "puerto": None,
+            "sn": None, "ont": None}
+
+
 def agenda_json(da: DatosAgenda, fichas: FichasTecnicos) -> dict:
     nombres = {e["id"]: texto_corto(e.get("name"), 80) or "Sin nombre" for e in da.empleados}
     por_id = {r.get("id"): r for r in da.reclamos}
     ordenes = []
     for o in da.ordenes:
         r = por_id.get(o.get("ticketable_id")) or por_id.get(o.get("orderable_id")) or {}
+        p = da.prospectos.get(o.get("orderable_id"))
         ordenes.append({
             "id": o.get("id"), "numero": o.get("sequential_id"), "tipo": texto_corto(o.get("kind"), 30),
             "estado": o.get("state"), "inicio": texto_corto(o.get("start_at"), 40), "fin": texto_corto(o.get("end_at"), 40),
             "tecnico_id": o.get("employee_id"), "tecnico": nombres.get(o.get("employee_id")),
             "descripcion": texto_plano(o.get("description")), "reclamo": r.get("public_id"),
-            "cliente": fichas.buscar(o.get("orderable_id"), o.get("ticketable_id"), r.get("contract_id"), r.get("client_id"))})
+            "cliente": fichas.buscar(o.get("orderable_id"), o.get("ticketable_id"), r.get("contract_id"), r.get("client_id"),
+                                     p and p.get("contract_id")) or (ficha_prospecto(p, da.interesados.get(p.get("lead_id")) or {}) if p else None)})
     ordenes.sort(key=lambda o: (momento(o["inicio"]) is None, momento(o["inicio"]) or 0, str(o["numero"])))
     reclamos = [{
         "id": r.get("id"), "numero": r.get("public_id"), "titulo": texto_plano(r.get("title"), 200),
