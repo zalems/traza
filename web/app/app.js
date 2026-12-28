@@ -1,11 +1,13 @@
 // La app de los técnicos: órdenes, reclamos, clientes y caídas, para mirar desde el teléfono.
-// Lee /api/tecnicos/… y /api/olt/caidas; escribe lo de una orden o un reclamo (trabajo.js) y las altas (altas.js).
+// Lee /api/tecnicos/… y /api/olt/caidas; escribe lo de una orden o un reclamo
+// (trabajo.js), las altas (altas.js) y el WiFi (wifi.js).
 import { duracion, filtrar, ordenar } from '../js/caidas.js';
 import { detalleCaida } from '../js/causas.js';
 import { comoLlegar, datosCliente as filasCliente, datosOrden, datosReclamo, deTecnico, fecha, leerRuta, porDia, ruta, senal, telefono,
   FALTA_ALTA, textoEstado, tipoOrden, whatsapp } from './agenda.js';
 import { armarAlta } from './altas.js';
 import { armarTrabajo } from './trabajo.js';
+import { armarWifi } from './wifi.js';
 
 const $ = (id) => document.getElementById(id);
 const TITULOS = { ordenes: 'Órdenes', reclamos: 'Reclamos', clientes: 'Clientes', caidas: 'Caídas', altas: 'Altas' };
@@ -17,7 +19,7 @@ const guardar = (k, v) => { try { localStorage.setItem(`tecnicos.${k}`, v); } ca
 
 const olvidar = (k) => { try { localStorage.removeItem(`tecnicos.${k}`); } catch { /* sin almacenamiento */ } };
 
-const estado = { seccion: 'ordenes', id: null, fichas: new Map(), cerradas: new Set(), mensaje: '', red: null, quien: guardado('quien'), agenda: null, caidas: null, altas: null, clientes: null,
+const estado = { seccion: 'ordenes', id: null, fichas: new Map(), cerradas: new Set(), mensaje: '', red: null, quien: guardado('quien'), agenda: null, caidas: null, altas: null, conOnt: null, clientes: null,
   fallas: {}, cargando: 0, pedido: 0 };
 
 async function leer(ruta, opciones = {}) {
@@ -265,8 +267,16 @@ const mostrarTrabajo = armarTrabajo({
   },
   alAnotar: () => cargar(true),
 });
-const mostrarAlta = armarAlta({ pedir: leer, el, fichaCliente, alCambiar: () => cargar() });
+const mostrarAlta = armarAlta({ pedir: leer, el, fichaCliente, alCambiar: () => cargar(),
+  alVer: (contrato, paso) => { estado.conOnt = paso === 'listo' ? contrato : null; mostrarWifi(loDelWifi()); } });
+const mostrarWifi = armarWifi({ pedir: leer, el });
 const loDelAlta = () => (estado.seccion === 'altas' && /^\d{1,9}$/.test(estado.id ?? '') && estado.red !== null ? { red: estado.red, contrato: Number(estado.id) } : null);
+// El WiFi se cambia al terminar un alta y desde la ficha de un cliente, para quien da las altas.
+const loDelWifi = () => {
+  const { seccion, id, red } = estado;
+  if (red === null || !/^\d{1,9}$/.test(id ?? '') || !estado.altas?.habilitado) return null;
+  return seccion === 'clientes' || (seccion === 'altas' && estado.conOnt === Number(id)) ? { red, contrato: Number(id) } : null;
+};
 // Una lectura que venía de antes del cierre todavía puede traerla.
 const sinCerradas = () => {
   for (const s of estado.agenda ? ['ordenes', 'reclamos'] : []) estado.agenda[s] = estado.agenda[s].filter((x) => !estado.cerradas.has(x.id));
@@ -293,6 +303,7 @@ function dibujar() {
   }
   mostrarTrabajo(loAbierto());
   mostrarAlta(loDelAlta());
+  mostrarWifi(loDelWifi());
   $('lista').replaceChildren(...(estado.mensaje && !abierto ? [el('p', { class: 'aviso bueno', role: 'status' }, estado.mensaje)] : []), ...avisos(), ...(abierto ? detalle() : cuerpo()).filter(Boolean));
 }
 
@@ -382,6 +393,7 @@ $('volver').addEventListener('click', volver);
 $('actualizar').addEventListener('click', () => {
   for (const f of estado.fichas.values()) f.cuando = 0;
   mostrarAlta(loDelAlta(), true);
+  mostrarWifi(loDelWifi(), true);
   cargar(true);
 });
 $('quien').addEventListener('change', () => { estado.quien = $('quien').value; guardar('quien', estado.quien); dibujar(); });

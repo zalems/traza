@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.27.0 · 28/12/2026
+
+Cambiar el WiFi de una ONT desde la app de los técnicos, por el ACS. Cambian la API y la app. El
+APK, la base y nginx no cambian. Está probado contra un ACS simulado: falta la primera ONT real,
+y por eso **solo lo ve quien administra**.
+
+- **WiFi**, al terminar un alta y en la ficha de un cliente: muestra las redes de la ONT y cambia
+  el nombre y la clave de las dos bandas. El servidor manda el cambio una sola vez y después mira
+  si la ONT lo tomó; si no se sabe, lo dice.
+- **Antes de mandar** se comprueba que la ONT acepte ese nombre y esa clave: cada modelo pide lo suyo.
+- **ONT en línea y si ya tomó su IP**, según el ACS: en un alta, es la confirmación que faltaba.
+- **Si la ONT no está en el ACS**, explica cómo asignarle el WisproBOX en Wispro. La API de Wispro
+  no permite asignarlo desde la app.
+- La clave del cliente API del ACS se carga en el servidor (`data/acs.json`). Solo se manda si el
+  certificado del ACS es el de cuando se cargó. Las claves de WiFi no se guardan ni se registran.
+
 ## 0.26.0 · 28/12/2026
 
 Dar un alta desde la app de los técnicos, hasta la IP. Cambian la API y la app. El APK, la base

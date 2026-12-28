@@ -95,6 +95,9 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   GET    /api/tecnicos/alta/onts?red=ID&contrato=N   las ONT sin autorizar que ve la OLT del contrato
   POST   /api/tecnicos/alta            {red, contrato, serie, interfaz, mac?}: hace lo que falte en segundo plano (202)
   POST   /api/tecnicos/alta/nap        {red, contrato, nap}: la caja NAP del contrato en Wispro
+  GET    /api/tecnicos/wifi?red=ID&contrato=N   el WiFi de su ONT según el ACS, sin las claves: {estado (listo|no_esta|
+                                         sin_ont|sin_acs), ont, redes, reglas, una_sola, haciendo, falla, confirmado}
+  POST   /api/tecnicos/wifi            {red, contrato, nombre, nombre5?, clave}: lo cambia en segundo plano (202)
   GET    /api/tecnicos/clientes?red=ID&q=TEXTO   hasta 30 fichas: por nombre, contrato, dirección, NAP o serie
   POST   /api/integracion/nap/medir    {elemento}: potencia en vivo de las ONTs de la NAP, por Wispro
   POST   /api/integracion/cliente/medir  {elemento}
@@ -157,7 +160,7 @@ from concurrent.futures import TimeoutError as FuturesTimeout
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 MAX_BODY = 256 * 1024
 MAX_NOMBRE = 80
@@ -3244,6 +3247,166 @@ def faltan_alta(c: dict) -> list:
     return ([] if c.get("state") == "enabled" else ["habilitar el contrato"]) + [n for campo, n in ALTA_FALTAN if not c.get(campo)]
 
 
+# El WiFi, por el ACS (WisproBox = IXC ACS): su API pide un permiso con el ID y la clave del cliente API
+# (data/acs.json: {red, url, huella, id, clave}) y acepta los cambios al instante, pero los aplica cuando la ONT contesta.
+
+WIFI_CADA = 4  # s entre lecturas
+WIFI_ESPERA = 90
+ACS_PAUSA = 900  # s sin volver a pedir el permiso si no lo dio: bloquea al cliente que insiste
+
+
+class Acs:
+    def __init__(self, cfg: dict):
+        self.cfg, self.url = cfg, urlsplit(cfg["url"].rstrip("/"))
+        self._candado = threading.Lock()
+        self._permiso, self._vence, self._rechazo = None, 0.0, None
+
+    def _pedir(self, metodo: str, ruta: str, cuerpo=None, permiso=None):
+        """(estado, datos). El certificado del ACS no está a su nombre: se comprueba que sea el mismo de
+        cuando se cargó la clave, y antes de mandar nada."""
+        sitio, puerto = self.url.hostname, self.url.port
+        if self.url.scheme == "https":
+            ctx = ssl.create_default_context()
+            ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+            con = http.client.HTTPSConnection(sitio, puerto, timeout=20, context=ctx)
+        else:
+            con = http.client.HTTPConnection(sitio, puerto, timeout=20)
+        try:
+            con.connect()
+            if self.url.scheme == "https":
+                huella = hashlib.sha256(con.sock.getpeercert(True)).hexdigest()
+                if not hmac.compare_digest(huella, str(self.cfg.get("huella") or "")):
+                    raise IntegracionError("cambió de certificado: hay que volver a cargar su clave en el servidor")
+            cab = {"Accept": "application/json", "User-Agent": "traza-ftth"}
+            if cuerpo is not None:
+                cab["Content-Type"] = "application/json"
+            if permiso:
+                cab["Authorization"] = f"Bearer {permiso}"
+            con.request(metodo, self.url.path + ruta, json.dumps(cuerpo).encode() if cuerpo is not None else None, cab)
+            res = con.getresponse()
+            texto = res.read(8 * 1024 * 1024)
+        except (OSError, http.client.HTTPException) as err:
+            raise IntegracionError(motivo_de(err)) from None
+        finally:
+            con.close()
+        try:
+            return res.status, json.loads(texto) if texto.strip() else {}
+        except ValueError:
+            return res.status, None
+
+    def _dar_permiso(self, viejo=None) -> str:
+        with self._candado:
+            ahora = time.monotonic()
+            if self._permiso and self._permiso != viejo and ahora < self._vence:
+                return self._permiso
+            if self._rechazo is not None and ahora - self._rechazo < ACS_PAUSA:
+                raise IntegracionError("no aceptó la clave de traza", 401)
+            estado, d = self._pedir("POST", "/api/v2/token/oauth", {"client_id": self.cfg["id"], "client_secret": self.cfg["clave"]})
+            if estado != 200 or not isinstance(d, dict) or not isinstance(d.get("access_token"), str):
+                if estado in (400, 401, 403):
+                    self._rechazo = ahora
+                    raise IntegracionError("no aceptó la clave de traza", 401)
+                raise IntegracionError(f"respondió {estado} al pedir el permiso", estado)
+            vale = d["expires_in"] if isinstance(d.get("expires_in"), (int, float)) else 600
+            self._permiso, self._vence, self._rechazo = d["access_token"], ahora + max(30, vale - 300), None
+            return self._permiso
+
+    def pedir(self, metodo: str, ruta: str, cuerpo=None):
+        permiso = self._dar_permiso()
+        estado, d = self._pedir(metodo, ruta, cuerpo, permiso)
+        if estado == 401:  # venció: no llegó a hacer nada
+            estado, d = self._pedir(metodo, ruta, cuerpo, self._dar_permiso(permiso))
+        if estado not in (200, 201, 202, 204):
+            detalle = "; ".join(str(e) for e in d["errors"]) if isinstance(d, dict) and isinstance(d.get("errors"), list) else \
+                d.get("message") if isinstance(d, dict) else None
+            detalle = "traza no tiene ese permiso en el ACS" if estado == 403 else texto_corto(detalle, 160)
+            raise IntegracionError(f"respondió {estado}" + (f": {detalle}" if detalle else ""), estado)
+        return d
+
+    def equipo(self, sn):
+        """Esa ONT en el ACS (escribe la serie en hexadecimal, no como Wispro); None si no está."""
+        buscada = sn_canonico(sn)
+
+        def equipos(x):
+            if isinstance(x, list):
+                return [e for e in x if isinstance(e, dict) and e.get("serialNumber")]
+            return next((r for v in x.values() if (r := equipos(v))), []) if isinstance(x, dict) else []
+
+        if not buscada:
+            return None
+        entera = buscada[:4].encode("ascii").hex().upper() + buscada[4:] if len(buscada) == 12 else buscada
+        for texto in dict.fromkeys((entera, buscada[-8:])):
+            d = self.pedir("GET", "/api/v2/devices/views/natural?" + urlencode({
+                "pagination[pageSize]": 50, "pagination[currentPage]": 1, "search[column]": "serialNumber", "search[search]": texto}))
+            hay = next((e for e in equipos(d) if sn_canonico(e["serialNumber"]) == buscada), None)
+            if hay:
+                return hay
+        return None
+
+    def wifi(self, serie: str) -> dict:
+        """{redes: [{id, banda, ssid, clave, activa, principal}], una_sola}: una_sola, si la ONT junta las dos bandas."""
+        d = self.pedir("GET", f"/api/v2/devices/{quote(serie, safe='')}/wifi")
+        if not isinstance(d, dict):
+            raise IntegracionError("respondió algo inesperado")
+        redes = []
+        for clave, banda in (("2.4", "2.4"), ("5.8", "5")):
+            suyas = [r for r in d.get(clave) or [] if isinstance(r, dict) and r.get("id") and not r.get("isMesh")]
+            suyas.sort(key=lambda r: [int(n) for n in re.findall(r"\d+", str(r.get("path") or ""))])
+            principal = next((r for r in suyas if r.get("enable") is not False), None)
+            redes += [{"id": str(r["id"]), "banda": banda, "ssid": str(r.get("ssid") or ""), "clave": r.get("password") or None, "reglas": r.get("passwordRules"),
+                       "activa": r.get("enable") is not False, "principal": r is principal} for r in suyas]
+        juntas = d.get("bandSteering")
+        return {"redes": redes, "reglas_nombre": d.get("ssidRules"), "una_sola": isinstance(juntas, dict) and juntas.get("enabled") is True}
+
+    def cambiar_wifi(self, serie: str, red: str, ssid: str, clave: str):
+        self.pedir("PATCH", f"/api/v2/devices/{quote(serie, safe='')}/wifi/{quote(red, safe='')}", {"ssid": ssid, "password": clave})
+
+
+_PIDE_CLAVE = (("requireNumbers", "un número", r"[0-9]"), ("requireUppercase", "una mayúscula", r"[A-Z]"),
+               ("requireLowercase", "una minúscula", r"[a-z]"), ("requireSpecialChars", "un signo", r"[^0-9A-Za-z]"))
+
+
+def reglas_wifi(reglas) -> dict:
+    """Lo que acepta la ONT, según el ACS (cada modelo pide lo suyo): {minimo, maximo, pide, prohibidos, espacios}."""
+    r = reglas if isinstance(reglas, dict) else {}
+    largo = [v if isinstance(v, int) and v > 0 else None for v in (r.get("minLength"), r.get("maxLength"))]
+    mal = r.get("forbiddenChars")
+    return {"minimo": largo[0], "maximo": largo[1], "pide": [(n, exp) for k, n, exp in _PIDE_CLAVE if r.get(k) is True],
+            "prohibidos": [c for c in mal if isinstance(c, str) and c] if isinstance(mal, list) else [], "espacios": r.get("allowWhiteSpace") is not False}
+
+
+def unir_y(partes: list) -> str:
+    return " y ".join(filter(None, [", ".join(partes[:-1]), *partes[-1:]]))
+
+
+def reglas_en_palabras(reglas) -> str:
+    r = reglas_wifi(reglas)
+    t = f"De {max(8, r['minimo'] or 8)} a {min(63, r['maximo'] or 63)} caracteres" + (f", con {unir_y([n for n, _ in r['pide']])}" if r["pide"] else "") + "."
+    return t + (f" No acepta: {' '.join(r['prohibidos'])}" if r["prohibidos"] else "")
+
+
+def cumplir_reglas(que: str, texto: str, reglas):
+    """400 si la ONT no aceptaría ese nombre o esa clave. Nunca repite la clave en el mensaje."""
+    r = reglas_wifi(reglas)
+    if (r["minimo"] and len(texto) < r["minimo"]) or (r["maximo"] and len(texto) > r["maximo"]):
+        raise ApiError(HTTPStatus.BAD_REQUEST, f"Esta ONT pide {que} de {r['minimo'] or 1} a {r['maximo'] or 63} caracteres.")
+    faltan = [n for n, exp in r["pide"] if not re.search(exp, texto)]
+    if faltan:
+        raise ApiError(HTTPStatus.BAD_REQUEST, f"Esta ONT pide {que} con {unir_y(faltan)}.")
+    if not r["espacios"] and re.search(r"\s", texto):
+        raise ApiError(HTTPStatus.BAD_REQUEST, f"Esta ONT no acepta {que} con espacios.")
+    malos = [c for c in r["prohibidos"] if c in texto]
+    if malos:
+        raise ApiError(HTTPStatus.BAD_REQUEST, f"Esta ONT no acepta {que} con: {' '.join(malos)}")
+
+
+def nombre_wifi(valor) -> str:
+    t = valor.strip() if isinstance(valor, str) else ""
+    if not t or len(t.encode("utf-8")) > 32 or not t.isprintable():
+        raise ApiError(HTTPStatus.BAD_REQUEST, "El nombre del WiFi lleva de 1 a 32 letras (las que tienen acento ocupan dos).")
+    return t
+
+
 def buscar_fichas(dw, fichas: FichasTecnicos, texto: str) -> dict:
     """Los contratos que tienen todas las palabras, en cualquier orden y sin tildes."""
     partes = [p for p in re.split(r"[^a-z0-9]+", normalizado(texto)) if p]
@@ -4953,6 +5116,8 @@ class Integraciones:
         self._sinc_candados = {}  # red -> candado de la sincronización (no se borra al releer la configuración)
         self._altas = {}  # (red, contrato) -> {"haciendo", "falla"}: las altas que se están haciendo
         self._altas_red = {}  # red -> candado: los cambios del MikroTik se aplican de a un alta
+        self._wifi = {}  # (red, contrato) -> {"haciendo", "falla", "confirmado"}: los cambios de WiFi
+        self._acs = None  # (lo que dice acs.json, Acs)
         self._sinc_ultima = {}  # red -> resultado de la última vuelta de la sincronización con Wispro
 
     # --- configuración (se relee sola cuando cambia el archivo)
@@ -5695,6 +5860,137 @@ class Integraciones:
                 return
             if van > ALTA_ESPERA_APLICAR:
                 parar("El MikroTik todavía está aplicando los cambios. Esperá unos minutos y tocá «Seguir».")
+
+    # --- el WiFi
+    def _ruta_acs(self) -> str:
+        return os.path.join(os.path.dirname(os.path.abspath(self.ruta)), "acs.json")
+
+    def acs(self, red_id: int):
+        """El ACS de una red, o None. Se conserva mientras no cambie el archivo: guarda el permiso."""
+        try:
+            with open(self._ruta_acs(), encoding="utf-8") as fh:
+                cfg = json.load(fh)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as err:
+            log.warning("no se pudo leer %s: %s", self._ruta_acs(), type(err).__name__)
+            return None
+        if (not isinstance(cfg, dict) or cfg.get("red") != red_id or not all(isinstance(cfg.get(k), str) for k in ("url", "id", "clave"))
+                or not cfg["url"].startswith(("http://", "https://"))):
+            return None
+        with self._candado:
+            if self._acs is None or self._acs[0] != cfg:
+                self._acs = (cfg, Acs(cfg))
+            return self._acs[1]
+
+    def _ont_en_acs(self, red_id: int, numero: int):
+        """(estado, Acs, el contrato, el equipo en el ACS)."""
+        acs = self.acs(red_id)
+        if acs is None:
+            return "sin_acs", None, None, None
+        _, _, c = self._contrato_alta(red_id, numero)
+        if not c.get("ont_id"):
+            return "sin_ont", acs, c, None
+        try:
+            equipo = acs.equipo(c.get("ont_serial_number"))
+        except IntegracionError as err:
+            raise ApiError(HTTPStatus.BAD_GATEWAY, f"El ACS {err}.") from None
+        return "listo" if equipo else "no_esta", acs, c, equipo
+
+    def wifi_tecnicos(self, red_id: int, numero: int) -> dict:
+        estado, acs, c, equipo = self._ont_en_acs(red_id, numero)
+        with self._candado:
+            m = dict(self._wifi.get((red_id, (c or {}).get("id"))) or {})
+        out = {"estado": estado, "redes": [], "una_sola": False, "haciendo": m.get("haciendo", False), "falla": m.get("falla"), "confirmado": m.get("confirmado")}
+        if equipo:
+            try:
+                w = acs.wifi(str(equipo["serialNumber"]))
+            except IntegracionError as err:
+                raise ApiError(HTTPStatus.BAD_GATEWAY, f"El ACS {err}.") from None
+            info = equipo.get("deviceInfo") if isinstance(equipo.get("deviceInfo"), dict) else {}
+            suyas = [equipo.get("ip"), info.get("ipv4"), *(info["ips"] if isinstance(info.get("ips"), list) else [])]
+            out["ont"] = {"en_linea": equipo.get("status") is True, "visto": texto_corto(equipo.get("lastInform"), 40),
+                          "tomo_la_ip": bool(c.get("ip")) and str(c["ip"]).split("/")[0] in suyas}
+            out["reglas"] = reglas_en_palabras(next((r["reglas"] for r in w["redes"] if r["principal"]), None))
+            # (la clave que tiene ahora no sale de acá)
+            out.update(una_sola=w["una_sola"], redes=[{"banda": r["banda"], "nombre": texto_corto(r["ssid"], 40) or "Sin nombre",
+                                                       "activa": r["activa"], "principal": r["principal"]} for r in w["redes"]])
+        return out
+
+    def cambiar_wifi(self, red_id: int, numero: int, nombre, nombre5, clave, usuario: str):
+        nombre = nombre_wifi(nombre)
+        nombre5 = nombre if nombre5 is None else nombre_wifi(nombre5)
+        if not isinstance(clave, str) or not re.fullmatch(r"[ -~]{8,63}", clave):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "La clave del WiFi lleva de 8 a 63 letras, números o signos, sin acentos ni eñes.")
+        estado, acs, c, equipo = self._ont_en_acs(red_id, numero)
+        if estado != "listo":
+            raise ApiError(HTTPStatus.CONFLICT, "Esa ONT todavía no está en el ACS.")
+        serie = str(equipo["serialNumber"])
+        try:
+            antes = acs.wifi(serie)
+        except IntegracionError as err:
+            raise ApiError(HTTPStatus.BAD_GATEWAY, f"El ACS {err}.") from None
+        for t in dict.fromkeys((nombre, nombre5)):
+            cumplir_reglas("un nombre", t, antes["reglas_nombre"])
+        for r in antes["redes"]:
+            if r["principal"]:
+                cumplir_reglas("una clave", clave, r["reglas"])
+        with self._candado:
+            if (self._wifi.get((red_id, c["id"])) or {}).get("haciendo"):
+                raise ApiError(HTTPStatus.CONFLICT, "El WiFi de esta ONT ya se está cambiando.")
+            marcha = self._wifi[(red_id, c["id"])] = {"haciendo": True, "falla": None, "confirmado": False}
+
+        def hacer():
+            falla = None
+            try:
+                falla = self._hacer_wifi(acs, serie, antes, nombre, nombre5, clave)
+            except IntegracionError as err:
+                falla = f"El ACS {err}. Fijate cómo quedó antes de repetirlo."
+            except Exception:  # noqa: BLE001 - que no quede «haciendo» para siempre
+                log.exception("WiFi del contrato %s de la red %s", numero, red_id)
+                falla = "Hubo un error en el servidor."
+            log.info("WiFi del contrato %s de la red %s por %s: %s", numero, red_id, usuario, falla or "cambiado")
+            marcha.update(haciendo=False, falla=falla, confirmado=falla is None)
+
+        threading.Thread(target=hacer, daemon=True, name=f"wifi-{numero}").start()
+
+    @staticmethod
+    def _hacer_wifi(acs, serie: str, antes: dict, nombre: str, nombre5: str, clave: str):
+        """Manda el cambio una sola vez y mira si quedó. Devuelve por qué no se sabe que haya quedado, o None."""
+        redes = [r for r in antes["redes"] if r["principal"]]
+        if antes["una_sola"]:  # las dos bandas son una: se cambia una vez y vale para las dos
+            redes = redes[:1]
+        if not redes:
+            return "El ACS no muestra ninguna red WiFi prendida en esta ONT."
+        quiere, fallas = {}, []
+        for r in redes:
+            ssid = nombre if r["banda"] == "2.4" or antes["una_sola"] else nombre5
+            try:
+                acs.cambiar_wifi(serie, r["id"], ssid, clave)
+                quiere[r["id"]] = (ssid, r)
+            except IntegracionError as err:
+                fallas.append(f"La red de {r['banda']} GHz no se cambió: el ACS {err}.".replace(clave, "(la clave)"))
+        fin = time.monotonic() + WIFI_ESPERA
+        faltan, dudas = dict(quiere), set()
+        while faltan:
+            time.sleep(WIFI_CADA)
+            try:
+                ahora = {r["id"]: r for r in acs.wifi(serie)["redes"]}
+            except IntegracionError:
+                ahora = {}  # la ONT puede estar reiniciando el WiFi: se vuelve a mirar
+            for i, (ssid, r) in list(faltan.items()):
+                hay = ahora.get(i)
+                if hay is None or hay["ssid"] != ssid or (hay["clave"] is not None and hay["clave"] != clave):
+                    continue
+                if hay["clave"] is None and r["ssid"] == ssid:
+                    dudas.add(i)  # el ACS no muestra la clave y el nombre era el mismo: no hay qué comparar
+                del faltan[i]
+            if faltan and time.monotonic() > fin:
+                fallas.append("El ACS recibió el cambio, pero la ONT todavía no lo confirmó. Si está prendida, probá conectarte con la clave nueva.")
+                break
+        if dudas and not faltan:
+            fallas.append("El cambio se mandó, pero el ACS no deja ver la clave: probá conectarte con la nueva.")
+        return " ".join(fallas) or None
 
     def clientes_tecnicos(self, red_id: int, texto: str) -> dict:
         out = {"configurada": self.estado(red_id), "errores": [], "clientes": [], "mas": False}
@@ -7722,7 +8018,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(int(largo))
 
     def route_altas(self, method: str, path: str, q, user: str):
-        """La app de los técnicos: dar un alta (ONT, MAC y servidores)."""
+        """La app de los técnicos: dar un alta (ONT, MAC y servidores) y cambiar el WiFi."""
         integ = self.integraciones
         if integ is None:
             raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Las integraciones no están disponibles en este servidor.")
@@ -7740,6 +8036,11 @@ class Handler(BaseHTTPRequestHandler):
             return HTTPStatus.OK, integ.alta_tecnicos(red_id, numero)
         if path == "/api/tecnicos/alta/onts" and method == "GET":
             return HTTPStatus.OK, integ.onts_alta(red_id, numero)
+        if path == "/api/tecnicos/wifi" and method == "GET":
+            return HTTPStatus.OK, integ.wifi_tecnicos(red_id, numero)
+        if path == "/api/tecnicos/wifi" and method == "POST":
+            integ.cambiar_wifi(red_id, numero, data.get("nombre"), data.get("nombre5"), data.get("clave"), user)
+            return HTTPStatus.ACCEPTED, {"haciendo": True}
         if path == "/api/tecnicos/alta/nap" and method == "POST":
             integ.nap_alta(red_id, numero, data.get("nap"), user)
             return HTTPStatus.OK, {"ok": True}
@@ -8030,7 +8331,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.route_olt(path, q)
         if path in ("/api/tecnicos/orden", "/api/tecnicos/foto", "/api/tecnicos/nota", "/api/tecnicos/terminar"):
             return self.route_ordenes(method, path, q, user)
-        if path in ("/api/tecnicos/altas", "/api/tecnicos/alta", "/api/tecnicos/alta/onts", "/api/tecnicos/alta/nap"):
+        if path in ("/api/tecnicos/altas", "/api/tecnicos/alta", "/api/tecnicos/alta/onts", "/api/tecnicos/alta/nap", "/api/tecnicos/wifi"):
             return self.route_altas(method, path, q, user)
         if path in ("/api/tecnicos/agenda", "/api/tecnicos/clientes") and method == "GET":
             if self.integraciones is None:
