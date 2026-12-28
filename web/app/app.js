@@ -1,7 +1,7 @@
 // La app de los técnicos: órdenes, reclamos, clientes y caídas, para mirar desde el teléfono.
 // No escribe nada: lee /api/tecnicos/… y /api/olt/caidas.
 import { duracion, filtrar, ordenar } from '../js/caidas.js';
-import { textoMotivo } from '../js/causas.js';
+import { detalleCaida } from '../js/causas.js';
 import { comoLlegar, deTecnico, fecha, porDia, senal, telefono, textoEstado, tipoOrden, whatsapp } from './agenda.js';
 
 const $ = (id) => document.getElementById(id);
@@ -56,7 +56,7 @@ function acciones(c) {
 
 function datosCliente(c) {
   if (!c) return [el('p', { class: 'gris' }, 'Sin cliente vinculado en Wispro.')];
-  const s = senal(c.ont, textoMotivo);
+  const s = senal(c.ont, detalleCaida);
   return [
     c.direccion && el('p', {}, c.direccion),
     el('p', { class: 'gris' }, linea([c.nap, c.puerto && `puerto ${c.puerto}`, c.ont?.interfaz && `PON ${c.ont.interfaz}`,
@@ -100,7 +100,7 @@ function tarjetaCliente(c) {
 
 function tarjetaCaida(c) {
   return el('article', {},
-    el('div', { class: 'arriba' }, el('strong', { class: 'caida' }, textoMotivo(c.motivo)),
+    el('div', { class: 'arriba' }, el('strong', { class: 'caida' }, detalleCaida(c)),
       el('span', {}, c.inicio ? `hace ${duracion((Date.now() - Date.parse(c.inicio)) / 1000)}` : '')),
     el('h3', {}, linea([c.nombre, c.contrato && `#${c.contrato}`])),
     c.direccion && el('p', {}, c.direccion),

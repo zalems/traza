@@ -70,10 +70,10 @@ export const textoEstado = (e) => (Object.hasOwn(ESTADOS, e ?? '') ? ESTADOS[e] 
 
 export const dbm = (rx) => `${rx.toFixed(1).replace('.', ',')} dBm`;
 
-// Cómo está la ONT, en pocas palabras; null si no se sabe cuál es. textoMotivo: el de causas.js.
-export function senal(ont, textoMotivo = (m) => m) {
+// Cómo está la ONT, en pocas palabras; null si no se sabe cuál es. detalle: detalleCaida, de causas.js.
+export function senal(ont, detalle = (o) => o.motivo) {
   if (!ont) return null;
-  if (ont.nivel === 'caida') return { texto: `Caída · ${textoMotivo(ont.motivo)}`, nivel: 'caida' };
+  if (ont.nivel === 'caida') return { texto: `Caída · ${detalle(ont)}`, nivel: 'caida' };
   if (typeof ont.rx !== 'number') return { texto: 'En línea', nivel: 'bien' };
   return { texto: dbm(ont.rx), nivel: ont.nivel };
 }

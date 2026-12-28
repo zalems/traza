@@ -393,7 +393,7 @@ export function etiquetaExtremo(state, ext) {
 // Las placas PON de las OLT que traza lee y, de cada puerto, lo que se sabe (la
 // señal lo trae una vez por minuto: `olts` de /api/integracion/estados):
 //   [{ red, id, nombre, modelo, leido, error, placas: [{ placa: '0/13', slot, nombre, desde,
-//      puertos: [{ n, interfaz, estado, tx, entra, sale, onts, en_linea, fibra, energia, otras,
+//      puertos: [{ n, interfaz, estado, tx, entra, sale, onts, en_linea, fibra, energia, cortadas, otras,
 //                  criticas, rx_prom, rx_min, ultima_caida, nivel }] }] }]
 // Van aparte del estado de la red (que es lo cargado a mano): cambian solas, cada minuto.
 const lecturas = new WeakMap(); // estado de la red -> { version, olts }
@@ -1508,15 +1508,15 @@ export function textoAbajo(abajo) {
 }
 
 // Lo que se lee de un puerto PON real, en una línea: "40 ONT, 37 en línea, 3 sin señal
-// (2 sin energía, 1 sin luz) · emite 5,3 dBm · reciben −22,1 dBm (la peor, −27,0)".
+// (2 sin energía, 1 LOS) · emite 5,3 dBm · reciben −22,1 dBm (la peor, −27,0)".
 export function textoLectura(p) {
   if (!p) return '';
   const db = (x) => `${x < -0.05 ? '−' : ''}${numeroComa(x)}`;
   const partes = [];
   if (p.onts) {
     const caidas = p.onts - (p.en_linea ?? 0);
-    const causas = [p.energia ? `${p.energia} sin energía` : null, p.fibra ? `${p.fibra} sin luz` : null,
-      p.otras ? `${p.otras} por otra causa` : null].filter(Boolean).join(', ');
+    const causas = [p.energia ? `${p.energia} sin energía` : null, p.fibra ? `${p.fibra} LOS` : null,
+      p.cortadas ? `${p.cortadas} por corte` : null, p.otras ? `${p.otras} por otra causa` : null].filter(Boolean).join(', ');
     partes.push(`${p.onts} ONT, ${p.en_linea ?? 0} en línea${caidas ? `, ${caidas} sin señal${causas ? ` (${causas})` : ''}` : ''}`);
   } else {
     partes.push(p.estado === 'up' ? 'en servicio, sin ONT' : p.estado === 'down' ? 'sin ONT en línea' : 'sin ONT');

@@ -3059,7 +3059,7 @@ class FichasTecnicos:
         nivel = nivel_ont(m, self.umbrales)
         return {"nivel": nivel, "rx": m["rx"], "interfaz": m["interfaz"], "cuando": m["cuando"],
                 "motivo": tipo_causa(m["causa"]) if nivel == "caida" else None,
-                "ultima_caida": m["ultima_caida"]}
+                "causa": texto_corto(m["causa"], 80) if nivel == "caida" else None, "ultima_caida": m["ultima_caida"]}
 
     def contrato(self, c: dict) -> dict:
         d = self.dw.contrato(c)
@@ -3475,9 +3475,13 @@ def nivel_ont(m: dict, u: dict) -> str:
 
 
 def tipo_causa(causa) -> str:
-    """Por qué cayó una ONT, en tres grupos: energia (dying gasp: se quedó sin
-    corriente), fibra (LOS, LOF…: dejó de llegarle luz) u otra (o no se sabe)."""
+    """Por qué cayó una ONT, en cuatro grupos: energia (dying gasp: se quedó sin
+    corriente), fibra (LOS, LOF…: dejó de llegarle luz), corte (la desactivaron en
+    la OLT: así cortaba el servicio el sistema viejo) u otra (o no se sabe). La que
+    desactivó la OLT sola (por un anillo, un ataque de broadcast) no es un corte."""
     t = normalizado(causa)
+    if re.search(r"desactivad|deactive ont success|^deactivated$", t):
+        return "corte"
     if re.search(r"gasp|power|energ|apag", t):
         return "energia"
     if re.search(r"\blo[sfba]|fibra|fiber", t):
@@ -3514,10 +3518,10 @@ def resumen_pon(onts: list) -> list:
     for o in onts:
         g = grupos.setdefault((o["olt"], o["interfaz"]), {
             "olt": o["olt"], "interfaz": o["interfaz"], "onts": 0, "en_linea": 0, "atencion": 0, "criticas": 0,
-            "fibra": 0, "energia": 0, "otras": 0, "ultima_caida": None, "_rx": []})
+            "fibra": 0, "energia": 0, "cortadas": 0, "otras": 0, "ultima_caida": None, "_rx": []})
         g["onts"] += 1
         if o["nivel"] == "caida":
-            g[{"fibra": "fibra", "energia": "energia"}.get(o.get("motivo"), "otras")] += 1
+            g[{"fibra": "fibra", "energia": "energia", "corte": "cortadas"}.get(o.get("motivo"), "otras")] += 1
             if momento(o["ultima_caida"]) is not None and (
                     g["ultima_caida"] is None or momento(o["ultima_caida"]) > momento(g["ultima_caida"])):
                 g["ultima_caida"] = o["ultima_caida"]
@@ -3548,7 +3552,7 @@ def resumen_onts(onts: list) -> dict:
     niveles = Counter(o["nivel"] for o in onts)
     motivos = Counter(o.get("motivo") for o in onts if o["nivel"] == "caida")
     return {"onts": len(onts), "en_linea": len(onts) - niveles["caida"], "caidas": niveles["caida"],
-            "fibra": motivos["fibra"], "energia": motivos["energia"], "otras": motivos["otra"],
+            "fibra": motivos["fibra"], "energia": motivos["energia"], "cortadas": motivos["corte"], "otras": motivos["otra"],
             "atencion": niveles["atencion"], "criticas": niveles["critica"], "altas": niveles["alta"],
             "sin_dato": niveles["sin-dato"], "con_contrato": sum(1 for o in onts if o.get("contrato") is not None),
             "en_mapa": sum(1 for o in onts if o.get("cliente") is not None)}
@@ -3588,7 +3592,7 @@ def novedades_olt(onts: list, pon: list, nombres_caja: dict, leido, u: dict, his
         caidas = [o for o in suyas if o["nivel"] == "caida"]
         if p["estado"] == "caido":
             motivo = motivo_mayor(caidas)
-            porque = {"fibra": " (sin luz: corte en la troncal o puerto apagado)",
+            porque = {"fibra": " (LOS: corte en la troncal o puerto apagado)",
                       "energia": " (sin energía: corte de luz en la zona)"}.get(motivo, "")
             out.append({"tipo": "pon-caido", "nivel": "grave", "olt": p["olt"], "interfaz": p["interfaz"], "motivo": motivo,
                         "desde": p["ultima_caida"], **refs(caidas),
@@ -3609,7 +3613,7 @@ def novedades_olt(onts: list, pon: list, nombres_caja: dict, leido, u: dict, his
                 continue
             juntas = [o for _, o in grupo]
             motivo = motivo_mayor(juntas)
-            porque = {"fibra": " (sin luz: corte de fibra)", "energia": " (sin energía: corte de luz en la zona)"}.get(motivo, "")
+            porque = {"fibra": " (LOS: corte de fibra)", "energia": " (sin energía: corte de luz en la zona)"}.get(motivo, "")
             texto = f"PON {p['interfaz']}: {len(juntas)} ONT cayeron juntas{porque}"
             novedad = {"tipo": "caida-grupal", "nivel": "grave" if motivo != "energia" else "atencion", "olt": p["olt"],
                        "interfaz": p["interfaz"], "motivo": motivo, "desde": iso_de(grupo[0][0]), **refs(juntas)}
@@ -4308,6 +4312,13 @@ def leer_huawei(eq: dict, previa: dict = None, completa: bool = True, con_onts: 
         if con_onts:
             for indice, v in columna(HW_ONT_CONTROL + ".15"):
                 onts[indice] = {"en_linea": v == 1}
+            try:
+                # Desactivada en la OLT (ont deactivate): así cortaba el servicio el sistema viejo.
+                for indice, v in columna(HW_ONT_CONTROL + ".1"):
+                    if indice in onts and v == 2:
+                        onts[indice]["desactivada"] = True
+            except IntegracionError as err:
+                notas.append(f"no dijo qué ONT están desactivadas ({err})")
             for indice, v in columna(HW_ONT_CONTROL + ".24"):
                 if indice in onts and isinstance(v, int) and v > 0:
                     onts[indice]["causa"] = CAUSAS_HUAWEI.get(v) or f"causa {v}"
@@ -4349,6 +4360,17 @@ def leer_huawei(eq: dict, previa: dict = None, completa: bool = True, con_onts: 
             "tardo": round(time.monotonic() - empezo, 1), "pedidos": pedidos}
 
 
+def causa_directa(o: dict):
+    """La causa de la caída de una ONT de una lectura directa: si está desactivada en la OLT, eso
+    (con la causa que daba antes, si era otra)."""
+    causa = o.get("causa")
+    if not o.get("desactivada") or o.get("en_linea"):
+        return causa
+    if causa and tipo_causa(causa) != "corte":
+        return f"desactivada en la OLT (antes: {causa})"
+    return "desactivada en la OLT"
+
+
 def medidas_directas(lectura: dict, nombre: str) -> list:
     """Las ONT de una lectura directa, como las del panel (medida_panel)."""
     out = []
@@ -4362,7 +4384,7 @@ def medidas_directas(lectura: dict, nombre: str) -> list:
         out.append({"fuente": "olt", "panel_id": None, "olt": nombre, "sn": o.get("sn"), "interfaz": interfaz,
                     "ont_id": int(ont) if ont.isdigit() else None, "estado": "online" if o.get("en_linea") else "offline",
                     "rx": o.get("rx"), "tx": None, "rx_estado": None, "cuando": lectura["cuando"],
-                    "ultima_caida": o.get("ultima_caida"), "causa": o.get("causa"), "tecnologia": "gpon",
+                    "ultima_caida": o.get("ultima_caida"), "causa": causa_directa(o), "tecnologia": "gpon",
                     "descripcion": o.get("descripcion"), "distancia": o.get("distancia")})
     return out
 
@@ -5447,7 +5469,7 @@ class Integraciones:
         cargada en la carta de un nodo toma de la placa real con que está vinculada
         (datos.olt y datos.placa; su puerto N es el de interfaz placa/N).
           [{red, id, nombre, modelo, leido, error, placas: [{placa: "0/13", slot, nombre, estado, desde,
-            puertos: [{n, interfaz, estado, tx, entra, sale, onts, en_linea, fibra, energia, otras, criticas,
+            puertos: [{n, interfaz, estado, tx, entra, sale, onts, en_linea, fibra, energia, cortadas, otras, criticas,
                        rx_prom, rx_min, ultima_caida, nivel: caido | parcial | atencion | bien}]}]}]"""
         u = umbrales_de(dp.umbrales)
         grupos = {(g["olt"], g["interfaz"]): g for g in resumen_pon([
@@ -5468,7 +5490,7 @@ class Integraciones:
                             puerto[campo] = x[campo]
                     g = grupos.get((e["nombre"], interfaz))
                     if g is not None:
-                        puerto.update({k: g[k] for k in ("onts", "en_linea", "fibra", "energia", "otras", "criticas",
+                        puerto.update({k: g[k] for k in ("onts", "en_linea", "fibra", "energia", "cortadas", "otras", "criticas",
                                                          "rx_prom", "rx_min", "ultima_caida")})
                         puerto["nivel"] = g["estado"]
                     por_placa.setdefault(interfaz.rsplit("/", 1)[0], []).append(puerto)
@@ -6784,6 +6806,9 @@ class HistoriaOlt:
                         inicio = caida if nueva else t
                         cerrar(sn, inicio)
                         abrir(m, inicio, causa)
+                    elif tipo_causa(causa) == "corte":  # sigue caída y ahora se ve que la desactivaron en la OLT
+                        c.execute("UPDATE cortes SET causa = ?, motivo = 'corte' WHERE id = ? AND motivo != 'corte'",
+                                  (causa, abiertos[sn]))
                     c.execute("INSERT INTO cortes_foto (red, sn, olt, eq, pon, ont_id, en_linea, caida_t, t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
                               "ON CONFLICT (red, sn) DO UPDATE SET olt = excluded.olt, eq = excluded.eq, pon = excluded.pon, "
                               "ont_id = excluded.ont_id, en_linea = excluded.en_linea, caida_t = excluded.caida_t, t = excluded.t",
@@ -6838,12 +6863,12 @@ class HistoriaOlt:
         ahora = int(time.time() if ahora is None else ahora)
         filas = self.conn().execute(
             "SELECT sn, olt, pon, ont_id, SUM(inicio >= :d) AS c24, COUNT(*) AS c7, SUM(motivo = 'energia') AS energia, "
-            "SUM(motivo = 'fibra') AS fibra, SUM(motivo = 'otra') AS otra, MAX(inicio) AS ultimo, "
+            "SUM(motivo = 'fibra') AS fibra, SUM(motivo = 'corte') AS corte, SUM(motivo = 'otra') AS otra, MAX(inicio) AS ultimo, "
             "SUM(fin IS NULL) AS abierto FROM cortes WHERE red = :r AND inicio >= :s AND origen != 'olt' "
             "GROUP BY sn HAVING c24 >= :n24 OR c7 >= :n7 ORDER BY c24 DESC, c7 DESC, ultimo DESC",
             {"r": red_id, "d": ahora - 86400, "s": ahora - 7 * 86400, "n24": REINCIDE_24H, "n7": REINCIDE_7D}).fetchall()
         return [{"sn": f["sn"], "olt": f["olt"], "interfaz": f["pon"], "ont_id": f["ont_id"], "cortes_24h": f["c24"],
-                 "cortes_7d": f["c7"], "energia": f["energia"], "fibra": f["fibra"], "otra": f["otra"],
+                 "cortes_7d": f["c7"], "energia": f["energia"], "fibra": f["fibra"], "corte": f["corte"], "otra": f["otra"],
                  "ultimo": iso_de(f["ultimo"]), "en_linea": not f["abierto"]} for f in filas]
 
     def serie(self, red_id: int, horas: int, olt: str = "", pon: str = "") -> dict:
@@ -7043,7 +7068,7 @@ def caidas_json(tablero: dict, historia, red_id: int, horas: int) -> dict:
         r["nombre"] = r["nombre"] or r["sn"]
     return {"leido": tablero.get("leido"), "errores": tablero.get("errores", []),
             "cuentas": {"ahora": len(cortas), "energia": motivos["energia"], "fibra": motivos["fibra"],
-                        "otra": motivos["otra"], "largas": len(ahora) - len(cortas), "reincidentes": len(reincidentes)},
+                        "corte": motivos["corte"], "otra": motivos["otra"], "largas": len(ahora) - len(cortas), "reincidentes": len(reincidentes)},
             "ahora": ahora, "grupos": grupos, "bitacora": {"horas": horas, "cortes": bitacora}, "reincidentes": reincidentes}
 
 

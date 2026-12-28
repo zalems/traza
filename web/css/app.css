@@ -4842,13 +4842,15 @@ button.integ-enlace:active {
   box-shadow: inset 3px 0 0 var(--nivel-caida);
 }
 
-/* el motivo, con su color: sin luz (rojo), sin energía (ámbar), sin causa (gris) */
+/* el motivo, con su color: LOS (rojo), sin energía (ámbar), cortada y sin causa (gris) */
 .olt-lista-caidas > li.motivo-energia .olt-fila-valor,
 .olt-lista-bitacora > li.motivo-energia .olt-fila-valor {
   color: var(--nivel-atencion);
 }
 
-.olt-lista-caidas > li.motivo-otra .olt-fila-valor {
+.olt-lista-caidas > li.motivo-otra .olt-fila-valor,
+.olt-lista-caidas > li.motivo-corte .olt-fila-valor,
+.olt-lista-bitacora > li.motivo-corte .olt-fila-valor {
   color: var(--muted);
 }
 

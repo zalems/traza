@@ -8,7 +8,7 @@ import { api } from './api.js';
 import * as F from './fibras.js';
 import { dbTexto, haceCuanto, textoBocas, textoClientesCaja, tiempo, viejo } from './integracion.js';
 import { bps, setupEquipos } from './equipos.js';
-import { MOTIVOS_CAIDA, contarMotivos, motivoDe, pasaMotivo, textoMotivo } from './causas.js';
+import { MOTIVOS_CAIDA, contarMotivos, detalleCaida, pasaMotivo, textoMotivo } from './causas.js';
 import * as K from './caidas.js';
 
 const SONDEO_MS = 60 * 1000; // la OLT se lee cada uno o dos minutos
@@ -17,7 +17,7 @@ const CLAVE_PESTANA = 'ftth.olt.pestana';
 const CAIDAS_MS = 30 * 1000; // la pestaña «Caídas» se refresca sola mientras está a la vista
 const PESTANAS = [['resumen', 'Resumen'], ['caidas', 'Caídas'], ['equipos', 'Equipos'], ['puertos', 'Puertos PON'], ['onts', 'ONT'], ['cajas', 'Cajas']];
 const RANGOS = [[24, '24 h'], [168, '7 días'], [720, '30 días']];
-const MOTIVO = { fibra: 'sin luz', energia: 'sin energía', otra: 'sin señal' };
+const MOTIVO = { fibra: 'LOS', energia: 'sin energía', corte: 'cortadas', otra: 'sin señal' };
 const NIVEL_ONT = { bien: 'buena', atencion: 'justa', critica: 'al límite', alta: 'alta: puede saturar', caida: 'sin señal', 'sin-dato': 'sin lectura' };
 const NIVEL_CAJA = { bien: 'bien', atencion: 'para mirar', mal: 'señal baja', caida: 'sin señal', ninguno: 'sin lecturas' };
 const HORA = 3600 * 1000;
@@ -446,8 +446,8 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     const r = datos.resumen;
     const cifra = (n, texto, sub, estado, clase = '') => h(`button.olt-cifra${clase}`, { type: 'button', onclick: () => irAOnts({ estado }) },
       h('strong', { text: n }), h('span', { text: texto }), sub ? h('small', { text: sub }) : null);
-    // «Sin señal» con cada causa aparte: los técnicos van directo a las sin luz o a las sin energía.
-    const porCausa = { fibra: r.fibra, energia: r.energia, otra: r.otras };
+    // «Sin señal» con cada causa aparte: los técnicos van directo a las LOS o a las sin energía.
+    const porCausa = { fibra: r.fibra, energia: r.energia, corte: r.cortadas ?? 0, otra: r.otras };
     const causas = MOTIVOS_CAIDA.filter(([k]) => porCausa[k]).map(([k]) => h('button.olt-causa', {
       type: 'button', 'data-motivo': k, onclick: () => irAOnts({ estado: 'caidas', motivo: k }),
       'aria-label': `Ver las ${porCausa[k]} ONT ${textoMotivo(k)}`,
@@ -546,7 +546,8 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     for (const p of datos.pon) {
       const clave = `${p.olt}|${p.interfaz}`;
       const caidas = p.onts - p.en_linea;
-      const causas = [p.fibra ? `${p.fibra} sin luz` : null, p.energia ? `${p.energia} sin energía` : null].filter(Boolean).join(', ');
+      const causas = [p.fibra ? `${p.fibra} LOS` : null, p.energia ? `${p.energia} sin energía` : null,
+        p.cortadas ? `${p.cortadas} ${p.cortadas === 1 ? 'cortada' : 'cortadas'}` : null].filter(Boolean).join(', ');
       const estado = { caido: 'caído', parcial: 'la mitad o más sin señal', atencion: 'señal al límite', bien: '' }[p.estado] ?? '';
       const nivel = { caido: 'caida', parcial: 'mal', atencion: 'atencion', bien: 'bien' }[p.estado] ?? 'bien';
       const abierto = ponAbierto === clave;
@@ -690,10 +691,10 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     }
   }
 
-  // Con «Sin señal» elegido: separar por causa (sin luz, sin energía, sin causa).
+  // Con «Sin señal» elegido: separar por causa (LOS, sin energía, cortadas, sin causa).
   function chipsMotivo(cambiar) {
     const n = contarMotivos(datos.onts);
-    const total = n.fibra + n.energia + n.otra;
+    const total = n.fibra + n.energia + n.corte + n.otra;
     return h('div.olt-chips.olt-chips-motivo', { role: 'group', 'aria-label': 'Por qué no tienen señal' },
       h('span.olt-chips-rotulo', { text: 'Por qué:' }),
       ...[['', 'Todas', total], ...MOTIVOS_CAIDA.map(([k, t]) => [k, t, n[k]])].map(([k, texto, cuantas]) => {
@@ -712,7 +713,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
     if (o.nivel === 'caida') {
       valor = 'sin señal';
       const cuando = o.ultima_caida ? `cayó ${haceCuanto(o.ultima_caida)}` : null;
-      linea += ` · ${[cuando, textoMotivo(motivoDe(o))].filter(Boolean).join(', ')}`;
+      linea += ` · ${[cuando, detalleCaida(o)].filter(Boolean).join(', ')}`;
     } else valor = o.rx === null ? 'sin lectura' : `${dbTexto(o.rx)} dBm`;
     const fila = h('button.olt-fila', { type: 'button', 'aria-expanded': String(abiertaYa), onclick: () => {
       ontAbierta = abiertaYa ? null : o.clave;
@@ -953,7 +954,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
       h('button.olt-fila', { type: 'button', onclick: () => verOntDeCorte(c.sn), title: 'Ver la ONT y su historia' },
         h('span.olt-punto', { 'aria-hidden': 'true' }),
         h('span.olt-fila-nombre', { text: c.nombre }),
-        h('span.olt-fila-valor', { text: `${textoMotivo(c.motivo)} · ${K.duracion(lleva)}` }),
+        h('span.olt-fila-valor', { text: `${detalleCaida(c)} · ${K.duracion(lleva)}` }),
         h('span.olt-fila-linea', { text: linea })));
   }
 
@@ -974,7 +975,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
 
   function pintarBitacora(d) {
     const todos = d.bitacora.cortes.filter((c) => !filtroCaidas.sn || c.sn === filtroCaidas.sn);
-    const n = { fibra: 0, energia: 0, otra: 0 };
+    const n = { fibra: 0, energia: 0, corte: 0, otra: 0 };
     for (const c of todos) n[c.motivo in n ? c.motivo : 'otra'] += 1;
     const cortes = todos.filter((c) => !filtroCaidas.motivo || c.motivo === filtroCaidas.motivo);
     const linea = (c) => {
@@ -985,7 +986,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
         c.cierre === 'quitada' ? 'la quitaron de la OLT' : null].filter(Boolean).join(' · ');
     };
     const copia = () => cortes.map((c) => [fechaHora(Date.parse(c.inicio)), c.fin ? fechaHora(Date.parse(c.fin)) : 'sigue',
-      c.duracion_s === null ? '' : K.duracion(c.duracion_s), textoMotivo(c.motivo), c.nombre, `${c.interfaz}:${c.ont_id}`].join(' · ')).join('\n');
+      c.duracion_s === null ? '' : K.duracion(c.duracion_s), detalleCaida(c), c.nombre, `${c.interfaz}:${c.ont_id}`].join(' · ')).join('\n');
     return [
       h('div.olt-filtros', {},
         h('div.olt-chips', { role: 'group', 'aria-label': 'Lapso' }, ...RANGOS.map(([v, t]) => boton(t, () => {
@@ -1004,7 +1005,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
         h('button.olt-fila', { type: 'button', onclick: () => verOntDeCorte(c.sn), title: 'Ver la ONT y su historia' },
           h('span.olt-punto', { 'aria-hidden': 'true' }),
           h('span.olt-fila-nombre', { text: c.nombre }),
-          h('span.olt-fila-valor', { text: `${textoMotivo(c.motivo)} · ${c.fin ? K.duracion(c.duracion_s) : 'sigue'}` }),
+          h('span.olt-fila-valor', { text: `${detalleCaida(c)} · ${c.fin ? K.duracion(c.duracion_s) : 'sigue'}` }),
           h('span.olt-fila-linea', { text: linea(c) }))))),
     ].filter(Boolean);
   }
@@ -1022,7 +1023,7 @@ export function setupOlt({ root, red, senal, acciones, toast }) {
         h('span.olt-fila-nombre', { text: r.nombre }),
         h('span.olt-fila-valor', { text: `${r.cortes_24h} en 24 h · ${r.cortes_7d} en 7 días` }),
         h('span.olt-fila-linea', { text: [`${r.interfaz ?? '?'}:${r.ont_id ?? '?'}`, r.direccion,
-          r.energia ? `${r.energia} sin energía` : null, r.fibra ? `${r.fibra} sin luz` : null, r.otra ? `${r.otra} sin causa` : null,
+          r.energia ? `${r.energia} sin energía` : null, r.fibra ? `${r.fibra} LOS` : null, r.corte ? `${r.corte} por corte` : null, r.otra ? `${r.otra} sin causa` : null,
           r.en_linea ? 'ahora en línea' : 'ahora caída'].filter(Boolean).join(' · ') }))))),
     ];
   }

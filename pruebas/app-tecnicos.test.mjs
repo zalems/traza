@@ -2,6 +2,7 @@
 //   node pruebas/app-tecnicos.test.mjs      (Node 20.19 o más nuevo)
 import assert from 'node:assert/strict';
 import * as A from '../web/app/agenda.js';
+import { detalleCaida } from '../web/js/causas.js';
 
 const ahora = Date.parse('2026-12-28T15:00:00Z'); // 12:00 en Argentina
 const o = (numero, inicio, extra = {}) => ({ numero, inicio, tecnico_id: 'f', tipo: 'technical', estado: 'pending', ...extra });
@@ -39,5 +40,7 @@ assert.equal(A.tipoOrden('resignation'), 'Baja');
 assert.equal(A.tipoOrden('otra'), 'Orden');
 assert.deepEqual(A.senal({ nivel: 'bien', rx: -21.3 }), { texto: '-21,3 dBm', nivel: 'bien' });
 assert.equal(A.senal({ nivel: 'caida', motivo: 'energia' }).nivel, 'caida');
+assert.equal(A.senal({ nivel: 'caida', motivo: 'corte', causa: 'deactive ONT success' }, detalleCaida).texto, 'Caída · cortada: desactivada en la OLT');
+assert.equal(A.senal({ nivel: 'caida', motivo: 'fibra', causa: 'LOS' }, detalleCaida).texto, 'Caída · LOS');
 assert.equal(A.senal(null), null);
 console.log('app-tecnicos: todo bien');

@@ -21,6 +21,28 @@ cambios en la base.
   empleados, sin datos personales. **Falta correrlo:** la referencia de Wispro no trae un
   ejemplo de las órdenes y esto se probó contra un Wispro falso.
 
+## 0.21.0 · 28/12/2026
+
+LOS en vez de «sin luz», y las caídas «sin causa» dicen algo. Cambian la lectura de la
+OLT, la API y el visor. Sin cambios en la base (la columna `motivo` de los cortes suma
+un valor).
+
+- **«Sin luz» pasa a llamarse LOS** en todo traza: el resumen de la OLT, las caídas, los
+  puertos PON, el botón «Caídos», las novedades y los textos del bot.
+- **Cortadas:** traza lee de la OLT qué ONT están desactivadas (hwGponDeviceOntControlActive,
+  una columna más por vuelta; así cortaba el servicio el sistema viejo). Una ONT
+  desactivada, o cuya última caída fue «deactive ONT success», va a un grupo nuevo,
+  «Cortadas», en vez de «sin causa». Su causa dice «desactivada en la OLT» (y la que
+  tenía antes, si era otra). Un corte ya abierto que resulta desactivado pasa a «corte»
+  sin abrir otro. Las que la OLT apagó sola (por un lazo o un ataque de broadcast) no
+  son cortes.
+- **Sin causa, con su dato:** cada caída sin causa dice lo que informó la OLT, en
+  castellano: «la reiniciaron desde la OLT», «se volvió a registrar», «la OLT la apagó
+  por un lazo en la red del cliente», «la reiniciaron con el botón de la ONT», o «la OLT
+  no informa la causa». También al copiar la lista para el grupo.
+- API: los resúmenes de puertos y de ONT suman `cortadas`; las caídas y los
+  reincidentes, `corte`.
+
 ## 0.20.0 · 21/12/2026
 
 A qué puerto PON pega cada NAP. Cambia solo el visor: sin cambios en la API ni en la base

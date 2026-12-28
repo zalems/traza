@@ -2,7 +2,7 @@
 // orden, lo nuevo desde el refresco anterior y la línea para copiar al grupo de
 // técnicos. Sin DOM, para poder probarla con Node (pruebas/caidas.test.mjs).
 
-import { textoMotivo } from './causas.js';
+import { detalleCaida } from './causas.js';
 
 const sinTildes = (t) => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -32,7 +32,7 @@ export function filtrar(lista, { motivo = '', largas = false, texto = '', pon = 
 }
 
 export function cuentas(lista) {
-  const n = { todas: 0, energia: 0, fibra: 0, otra: 0, largas: 0 };
+  const n = { todas: 0, energia: 0, fibra: 0, corte: 0, otra: 0, largas: 0 };
   for (const c of lista) {
     if (c.larga) n.largas += 1;
     else {
@@ -69,7 +69,7 @@ export function nuevas(lista, antes) {
 }
 
 export function lineaCopia(c, ahora = Date.now()) {
-  const motivo = textoMotivo(c.motivo);
+  const motivo = detalleCaida(c);
   const quien = [c.nombre, c.contrato !== null && c.contrato !== undefined ? `#${c.contrato}` : null].filter(Boolean).join(' ');
   const hace = c.inicio ? `hace ${duracion((ahora - Date.parse(c.inicio)) / 1000)}` : null;
   return [motivo[0].toUpperCase() + motivo.slice(1), quien, c.direccion, `${c.interfaz ?? '?'}:${c.ont_id ?? '?'}`, c.nap, hace]

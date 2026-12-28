@@ -111,6 +111,7 @@ class TecnicosTest(base.IntegracionesTest):
         r = next(x for x in d["reclamos"] if x["numero"] == 1)
         self.assertEqual(r["descripcion"], "Se corta & vuelve")  # sin etiquetas ni lo que traiga un script
         self.assertEqual((r["titulo"], r["tecnico"], r["cliente"]["contrato"]), ("Reclamo 1", "Franco Técnico", 405))
+        self.assertEqual(r["cliente"]["ont"]["causa"], "LOS")
         self.assertEqual((r["cliente"]["ont"]["nivel"], r["cliente"]["ont"]["motivo"]), ("caida", "fibra"))
 
     def test_no_salen_claves(self):

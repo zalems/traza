@@ -36,7 +36,7 @@ assert.deepEqual(sns(K.filtrar(lista, { texto: '0/1/2' })), ['B', 'E']);
 assert.deepEqual(sns(K.filtrar(lista, { pon: '0/1/10' })), ['C']);
 
 // Cuentas por motivo de lo que se ve (sin las largas), y cuántas largas hay.
-assert.deepEqual(K.cuentas(lista), { todas: 4, energia: 2, fibra: 1, otra: 1, largas: 1 });
+assert.deepEqual(K.cuentas(lista), { todas: 4, energia: 2, fibra: 1, corte: 0, otra: 1, largas: 1 });
 
 // Orden: lo último que cayó primero; por puerto (0/1/2 antes que 0/1/10, y por ONT); por duración (lo más largo primero).
 assert.deepEqual(sns(K.ordenar(K.filtrar(lista, {}), 'reciente')), ['C', 'A', 'E', 'B']);
@@ -52,5 +52,10 @@ assert.deepEqual([...K.nuevas(lista, null)], []); // la primera vez no se resalt
 // Texto para copiar al grupo de técnicos: una línea por caída.
 assert.equal(K.lineaCopia(c('E', 'energia', 15, { nombre: 'José Pérez', direccion: 'Belgrano 523', contrato: 523, nap: 'HP1C3' }), ahora),
   'Sin energía · José Pérez #523 · Belgrano 523 · 0/1/0:1 · HP1C3 · hace 15 min');
+
+// LOS se escribe así; de una sin causa o cortada va lo que dijo la OLT.
+assert.equal(K.lineaCopia(c('B', 'fibra', 30, { nombre: 'Ana' }), ahora), 'LOS · Ana · 0/1/0:1 · hace 30 min');
+assert.equal(K.lineaCopia(c('C', 'otra', 2, { nombre: 'Luis', causa: 'reset ONT' }), ahora),
+  'Sin causa: la reiniciaron desde la OLT · Luis · 0/1/0:1 · hace 2 min');
 
 console.log('caidas: bien');

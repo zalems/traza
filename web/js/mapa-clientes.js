@@ -1,10 +1,10 @@
 // «Caídos»: un botón de la barra de arriba que deja en el mapa solo los clientes caídos (todos
-// o por su causa: sin luz, sin energía, sin causa) y un casillero para afinar: una potencia
+// o por su causa: LOS, sin energía, cortados, sin causa) y un casillero para afinar: una potencia
 // (-27: los que reciben eso o menos), un puerto PON (0/13/2), una NAP o el nombre, la calle o
 // el contrato de un cliente. Va filtrando mientras se escribe. El resto de la red se ve igual.
 // Qué clientes pasan lo decide clientes-filtro.js; acá se dibuja el panel y se aplica al mapa.
 
-import { MOTIVOS_CAIDA } from './causas.js';
+import { MOTIVOS_CAIDA, detalleCaida } from './causas.js';
 import { cuentas, elegir, interpretar, napsEnPon, napsQueCoinciden, resumen } from './clientes-filtro.js';
 
 const RELEER_MS = 30000; // mientras el filtro está puesto, las caídas se vuelven a pedir (la señal no se repite antes de un minuto)
@@ -33,7 +33,6 @@ function h(spec, attrs = {}, ...children) {
 }
 
 const dbm = (v) => `${String(Math.round(v * 10) / 10).replace('-', '−').replace('.', ',')} dBm`;
-const MOTIVO = Object.fromEntries(MOTIVOS_CAIDA);
 
 // Lo que el mapa sabe de un cliente, para encontrarlo escribiendo.
 export function textosDeCliente(f) {
@@ -174,7 +173,7 @@ export function setupMapaClientes({ map, red, senal, irA }) {
       .slice(0, LISTA)
       .map(([id, ft]) => {
         const e = estados?.get(id);
-        const estado = !e ? 'sin dato de la OLT' : e.estado === 'offline' ? `caído · ${(MOTIVO[e.motivo] ?? MOTIVO.otra).toLowerCase()}`
+        const estado = !e ? 'sin dato de la OLT' : e.estado === 'offline' ? `caído · ${detalleCaida(e)}`
           : typeof e.rx === 'number' ? dbm(e.rx) : 'en línea';
         return h('li', {}, h('button.caidos-cliente', { type: 'button', onclick: () => irA?.(id) },
           h('span', { text: ft.properties.nombre || 'Cliente' }),
