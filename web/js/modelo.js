@@ -57,6 +57,9 @@ export const CAMPOS = {
     { k: 'puertos', l: 'Puertos', t: 'select', o: ['4', '8', '12', '16', '24', '32'] },
     { k: 'conector', l: 'Conectores', t: 'select', o: ['SC/APC', 'SC/UPC', 'LC/APC', 'LC/UPC', 'otro'] },
     { k: 'modelo', l: 'Modelo', t: 'text', ph: 'Marca y modelo' },
+    // A qué puerto de la OLT pega (0.20.0). La ficha muestra el que leen sus ONTs y, si no
+    // tiene, este; sirve para la NAP sin clientes todavía.
+    { k: 'pon', l: 'Puerto PON (anotado)', t: 'text', ph: '0/15/0' },
   ],
   botella: [
     { k: 'modelo', l: 'Modelo', t: 'text', ph: 'Marca y modelo' },

@@ -5,7 +5,7 @@
 // Qué clientes pasan lo decide clientes-filtro.js; acá se dibuja el panel y se aplica al mapa.
 
 import { MOTIVOS_CAIDA } from './causas.js';
-import { cuentas, elegir, interpretar, napsQueCoinciden, resumen } from './clientes-filtro.js';
+import { cuentas, elegir, interpretar, napsEnPon, napsQueCoinciden, resumen } from './clientes-filtro.js';
 
 const RELEER_MS = 30000; // mientras el filtro está puesto, las caídas se vuelven a pedir (la señal no se repite antes de un minuto)
 const LISTA = 8;
@@ -141,6 +141,13 @@ export function setupMapaClientes({ map, red, senal, irA }) {
     pintar(estados);
   }
 
+  function napsDelPon(pon) {
+    const pones = senal.pones?.() ?? new Map();
+    const lista = [...pones].map(([id, r]) => ({ nombre: red.state.elementos.get(id)?.properties.nombre, pon: r.pon }))
+      .filter((n) => n.nombre);
+    return napsEnPon(lista, pon);
+  }
+
   function pintar(estados) {
     const n = cuentas(estados);
     chips.replaceChildren(...[['', 'Todos', null], ['caidos', 'Caídos', n.caidos], ...MOTIVOS_CAIDA.map(([k, t]) => [k, t, n[k]])]
@@ -155,9 +162,11 @@ export function setupMapaClientes({ map, red, senal, irA }) {
     if (pidioOlt && estados === null) linea.textContent = conPanel === 0 ? 'Esta red no tiene la OLT conectada: se puede buscar por nombre.' : 'Leyendo la OLT…';
     else linea.textContent = elegidos === null ? 'Se ven todos los clientes. Elegí qué ver o escribí algo.' : resumen(elegidos.size, filtro);
     const f = interpretar(filtro.texto);
-    const deNap = f?.texto ? napsQueCoinciden(estados, f.texto) : [];
+    // Con un puerto PON: las NAP que pegan en él (0.20.0).
+    const deNap = f?.texto ? napsQueCoinciden(estados, f.texto) : f?.pon ? napsDelPon(f.pon) : [];
     naps.hidden = !deNap.length;
-    naps.textContent = deNap.length ? `NAP: ${deNap.slice(0, 6).join(', ')}${deNap.length > 6 ? ` y ${deNap.length - 6} más` : ''}` : '';
+    const titulo = f?.pon ? `NAP en ${f.pon}` : 'NAP';
+    naps.textContent = deNap.length ? `${titulo}: ${deNap.slice(0, 6).join(', ')}${deNap.length > 6 ? ` y ${deNap.length - 6} más` : ''}` : '';
     // Los primeros, para ir directo a uno (lo que se busca por nombre suele ser uno solo).
     const ids = elegidos ? [...elegidos] : [];
     const filas = ids.map((id) => [id, red.state.elementos.get(id)]).filter(([, ft]) => ft)

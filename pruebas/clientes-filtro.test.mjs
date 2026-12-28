@@ -84,3 +84,81 @@ assert.equal(C.resumen(1, { texto: 'lezcano' }), '1 cliente · lezcano');
 assert.equal(C.resumen(0, { modo: 'energia' }), 'Ningún cliente sin energía');
 
 console.log('clientes-filtro: bien');
+
+// ---- 0.20.0: a qué puerto PON pega cada NAP ----
+// normalizarPon: lo que se anota a mano en la NAP.
+assert.equal(C.normalizarPon('0/15/0'), '0/15/0');
+assert.equal(C.normalizarPon(' 0 / 15 / 0 '), '0/15/0');
+assert.equal(C.normalizarPon('GPON 0/15/0'), '0/15/0');
+assert.equal(C.normalizarPon('pon 0/13/2'), '0/13/2');
+assert.equal(C.normalizarPon('0/15'), null);
+assert.equal(C.normalizarPon('NAP-089'), null);
+assert.equal(C.normalizarPon(''), null);
+assert.equal(C.normalizarPon(null), null);
+
+// ponesPorNap: los PON de las ONTs de los clientes, por NAP (clave sin acentos, mayúsculas ni separadores).
+const est = new Map([
+  [1, { nap: 'NAP-089', interfaz: '0/15/0', estado: 'online' }],
+  [2, { nap: 'nap 089', interfaz: '0/15/0', estado: 'offline' }],
+  [3, { nap: 'NAP-089', interfaz: '0/13/1', estado: 'online' }],
+  [4, { nap: 'NAP-012', interfaz: '0/13/2', estado: 'online' }],
+  [5, { nap: 'NAP-012', interfaz: null, estado: 'online' }],
+  [6, { nap: null, interfaz: '0/13/3', estado: 'online' }],
+]);
+const pn = C.ponesPorNap(est);
+assert.equal(C.claveNap('NAP-089'), C.claveNap('nap 089'));
+assert.deepEqual([...pn.get(C.claveNap('NAP-089'))], [['0/15/0', 2], ['0/13/1', 1]]);
+assert.deepEqual([...pn.get(C.claveNap('NAP-012'))], [['0/13/2', 1]]);
+assert.equal(pn.size, 2);
+assert.equal(C.ponesPorNap(null).size, 0);
+
+// ponDeNap: lo leído de las ONTs manda; si no hay, lo anotado; si no, lo de Wispro.
+const m089 = pn.get(C.claveNap('NAP-089'));
+let r = C.ponDeNap({ medidos: new Map([['0/15/0', 7]]) });
+assert.equal(r.pon, '0/15/0'); assert.equal(r.fuente, 'onts'); assert.equal(r.onts, 7); assert.equal(r.aviso, null);
+r = C.ponDeNap({ medidos: m089 });
+assert.equal(r.pon, '0/15/0'); assert.deepEqual(r.otros, [['0/13/1', 1]]);
+assert.match(r.aviso, /0\/15\/0 \(2\).*0\/13\/1 \(1\)/);
+r = C.ponDeNap({ anotado: 'GPON 0/15/0' });
+assert.equal(r.pon, '0/15/0'); assert.equal(r.fuente, 'anotado'); assert.equal(r.aviso, null);
+r = C.ponDeNap({ wispro: '0/15/0' });
+assert.equal(r.pon, '0/15/0'); assert.equal(r.fuente, 'wispro');
+r = C.ponDeNap({ anotado: '0/15/1', medidos: new Map([['0/15/0', 3]]) });
+assert.equal(r.pon, '0/15/0'); assert.equal(r.fuente, 'onts');
+assert.match(r.aviso, /anotado.*0\/15\/1.*0\/15\/0/i);
+r = C.ponDeNap({ anotado: '0/15/0', medidos: new Map([['0/15/0', 3]]) });
+assert.equal(r.aviso, null); assert.equal(r.anotado, '0/15/0');
+r = C.ponDeNap({ wispro: '0/14/0', medidos: new Map([['0/15/0', 3]]) });
+assert.match(r.aviso, /Wispro.*0\/14\/0/);
+assert.equal(C.ponDeNap({}).pon, null);
+assert.equal(C.ponDeNap({ anotado: 'cualquier cosa' }).pon, null);
+// Empate: el de nombre menor, para que no salte de uno a otro.
+assert.equal(C.ponDeNap({ medidos: new Map([['0/15/1', 2], ['0/15/0', 2]]) }).pon, '0/15/0');
+
+// textoPon: lo que dice la ficha.
+assert.equal(C.textoPon(C.ponDeNap({ medidos: new Map([['0/15/0', 7]]) })), '0/15/0 · según 7 ONTs');
+assert.equal(C.textoPon(C.ponDeNap({ medidos: new Map([['0/15/0', 1]]) })), '0/15/0 · según 1 ONT');
+assert.equal(C.textoPon(C.ponDeNap({ anotado: '0/15/0' })), '0/15/0 · anotado');
+assert.equal(C.textoPon(C.ponDeNap({ wispro: '0/15/0' })), '0/15/0 · según Wispro');
+assert.equal(C.textoPon(C.ponDeNap({})), null);
+
+// napsEnPon: qué NAP pegan en un puerto (lista de { nombre, pon }), ordenadas.
+const naps = [
+  { nombre: 'NAP-100', pon: '0/15/0' }, { nombre: 'NAP-089', pon: '0/15/0' },
+  { nombre: 'NAP-012', pon: '0/13/2' }, { nombre: 'NAP-200', pon: null },
+];
+assert.deepEqual(C.napsEnPon(naps, '0/15/0'), ['NAP-089', 'NAP-100']);
+assert.deepEqual(C.napsEnPon(naps, 'GPON 0/13/2'), ['NAP-012']);
+assert.deepEqual(C.napsEnPon(naps, '0/1/1'), []);
+assert.deepEqual(C.napsEnPon(naps, 'x'), []);
+
+// contarPones: los PON de una lista de lecturas ([{ interfaz }]), el de más ONTs primero.
+assert.deepEqual([...C.contarPones([{ interfaz: '0/15/0' }, { interfaz: '0/13/1' }, { interfaz: '0/15/0' }, { interfaz: null }, {}])],
+  [['0/15/0', 2], ['0/13/1', 1]]);
+assert.equal(C.contarPones(null).size, 0);
+
+// El casillero normaliza el puerto (antes "00/15/0" filtraba por el texto tal cual y no daba nada).
+assert.deepEqual(C.interpretar('00/15/0'), { pon: '0/15/0' });
+assert.deepEqual(C.interpretar('GPON 0/15/0'), { pon: '0/15/0' });
+
+console.log('clientes-filtro (PON de NAP): ok');
