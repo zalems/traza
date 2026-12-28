@@ -48,7 +48,8 @@ export function armarWifi({ pedir, el }) {
 
   function formulario() {
     const principal = (banda) => wifi.redes.find((r) => r.principal && r.banda === banda);
-    if (!wifi.redes.some((r) => r.principal)) return [el('p', { class: 'aviso' }, 'El ACS no muestra ninguna red WiFi prendida en esta ONT.')];
+    if (!wifi.redes.some((r) => r.principal)) return [el('p', { class: 'aviso' }, wifi.redes.length
+      ? 'El ACS muestra apagado el WiFi de esta ONT.' : 'El ACS no informa el WiFi de esta ONT.')];
     const campo = (id, rotulo, props) => [el('label', { for: id, class: 'rotulo' }, rotulo),
       el('input', { id, autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', ...props })];
     const dos = Boolean(principal('2.4') && principal('5')) && !wifi.una_sola;
