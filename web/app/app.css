@@ -1,0 +1,78 @@
+/* La app de los técnicos: una columna, letra que se lee al sol y botones para el dedo.
+   Los colores son los del visor (css/app.css). */
+@font-face {
+  font-family: 'Overpass Variable';
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/ui/overpass-latin-wght-normal.woff2') format('woff2-variations');
+}
+/* (el punto medio de Overpass no tiene ancho: el arreglado, como en el visor) */
+@font-face {
+  font-family: 'Overpass Variable';
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/ui/overpass-punto-medio-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+00B7;
+}
+:root {
+  color-scheme: dark;
+  --paper: #111a28; --fondo: #0a111b; --pozo: #0b131f; --line: #27354a; --campo: #55688a;
+  --ink: #e7ecf3; --muted: #93a2b7; --acento: #6ea8ff; --primario: #2c6be0;
+  --bien: #4cc38a; --atencion: #f5b93d; --mal: #ff7b72;
+}
+:root[data-tema='claro'] {
+  color-scheme: light;
+  --paper: #fff; --fondo: #e9edf2; --pozo: #fff; --line: #d7dde5; --campo: #8793a3;
+  --ink: #16212c; --muted: #566473; --acento: #1a60cf; --primario: #1f6feb;
+  --bien: #157347; --atencion: #8a5a00; --mal: #c0271c;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100dvh; background: var(--fondo); color: var(--ink);
+  font: 500 16px/1.4 'Overpass Variable', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  padding-bottom: calc(64px + env(safe-area-inset-bottom));
+}
+[hidden] { display: none !important; }
+.oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+header {
+  position: sticky; top: 0; z-index: 2; background: var(--paper); border-bottom: 1px solid var(--line);
+  padding: calc(8px + env(safe-area-inset-top)) 14px 10px;
+}
+.fila { display: flex; gap: 8px; align-items: center; }
+.fila + .fila, .fila + form { margin-top: 8px; }
+h1 { flex: 1; margin: 0; font-size: 21px; }
+h2 { margin: 18px 2px 8px; font-size: 15px; color: var(--muted); }
+button, select, input { font: inherit; color: var(--ink); min-height: 44px; border-radius: 8px; border: 1px solid var(--campo); background: var(--pozo); }
+select, input { width: 100%; min-width: 0; padding: 0 10px; }
+#actualizar { padding: 0 14px; }
+button:disabled { opacity: .55; }
+:focus-visible { outline: 2px solid var(--acento); outline-offset: 1px; }
+main { max-width: 640px; margin: 0 auto; padding: 4px 12px 16px; }
+article { margin: 0 0 10px; padding: 12px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
+article h3 { margin: 0; font-size: 17px; }
+article p { margin: 4px 0 0; }
+.arriba { display: flex; flex-wrap: wrap; gap: 2px 10px; justify-content: space-between; color: var(--muted); font-size: 14.5px; }
+.arriba strong { color: var(--ink); }
+.arriba strong.caida { color: var(--mal); }
+.gris { color: var(--muted); font-size: 15px; }
+.texto { white-space: pre-line; }
+.bien { color: var(--bien); } .atencion, .alta { color: var(--atencion); } .critica, .caida { color: var(--mal); }
+.senal { font-weight: 700; }
+strong::first-letter { text-transform: uppercase; }
+.arriba strong { display: inline-block; }
+.acciones { display: flex; gap: 8px; margin-top: 10px; }
+.acciones a { flex: 1; display: grid; place-items: center; min-height: 44px; border-radius: 8px; border: 1px solid var(--campo); color: var(--ink); text-decoration: none; font-weight: 650; font-size: 15px; line-height: 1.15; text-align: center; padding: 4px; }
+.aviso { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--atencion); border-radius: 8px; font-size: 15px; }
+.vacio { margin: 40px 12px; text-align: center; color: var(--muted); }
+nav {
+  position: fixed; inset: auto 0 0; z-index: 2; display: flex; background: var(--paper);
+  border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
+}
+nav button, nav a {
+  flex: 1; display: grid; align-content: center; justify-items: center; min-width: 0; min-height: 60px; padding: 0 2px;
+  border: 0; border-radius: 0; background: none; color: var(--muted); font-size: 13.5px; font-weight: 650; text-decoration: none;
+}
+nav b { font-size: 15px; color: var(--ink); }
+nav b:empty { display: none; }
+nav [aria-current] { color: var(--acento); box-shadow: inset 0 3px 0 var(--acento); }

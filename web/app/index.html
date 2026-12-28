@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es" data-tema="oscuro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111a28">
+  <meta name="robots" content="noindex">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Técnicos">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <title>Técnicos · traza</title>
+  <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="icon" href="/assets/ui/tecnicos-192.png">
+  <link rel="apple-touch-icon" href="/assets/ui/tecnicos-180.png">
+  <script>try { document.documentElement.dataset.tema = localStorage.getItem('ftth.tema') === 'claro' ? 'claro' : 'oscuro'; } catch (e) { /* sin almacenamiento: oscuro */ }</script>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <div class="fila">
+      <h1 id="titulo">Órdenes</h1>
+      <button id="actualizar" type="button">Actualizar</button>
+    </div>
+    <div class="fila" id="filtros">
+      <label class="oculto" for="red">Red</label>
+      <select id="red" hidden></select>
+      <label class="oculto" for="quien">Técnico</label>
+      <select id="quien"></select>
+    </div>
+    <form id="buscar" role="search" autocomplete="off" hidden>
+      <label class="oculto" for="texto">Buscar un cliente</label>
+      <input id="texto" type="search" enterkeyhint="search" placeholder="Nombre, contrato, calle, NAP o serie">
+    </form>
+  </header>
+  <main id="lista" aria-live="polite"></main>
+  <nav aria-label="Secciones">
+    <button type="button" data-ir="ordenes">Órdenes<b></b></button>
+    <button type="button" data-ir="reclamos">Reclamos<b></b></button>
+    <button type="button" data-ir="clientes">Clientes</button>
+    <button type="button" data-ir="caidas">Caídas<b></b></button>
+    <a href="/">Mapa</a>
+  </nav>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
