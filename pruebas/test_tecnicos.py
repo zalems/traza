@@ -42,6 +42,14 @@ ORDENES = [
           start_at="2026-12-28T08:00:00.000-03:00"),
     orden(3, state="to_reschedule", start_at=None, end_at=None, employee_id=None, kind="resignation"),
     orden(4, state="finalized"),
+    orden(5, orderable_id=U(901), orderable_type="Prospect", ticketable_type="SaleDesk", kind="installation",
+          start_at="2026-12-28T11:00:00.000-03:00"),
+    orden(6, orderable_id=U(902), orderable_type="Prospect", kind="installation", start_at="2026-12-28T12:00:00.000-03:00"),
+]
+PROSPECTOS = [
+    {"id": U(901), "public_id": 1, "lead_id": U(951), "contract_id": None, "state": "captured", "services": [],
+     "gps_point": {"street": "Belgrano", "number": "1250", "city": "Carcarañá", "latitude": "-32.8567", "longitude": "-61.1534"}},
+    {"id": U(902), "public_id": 2, "lead_id": U(952), "contract_id": U(201), "state": "captured", "gps_point": None},
 ]
 RECLAMOS = [
     reclamo(1, contract_id=U(203), client_id=U(103), description="<p>Se corta &amp; vuelve</p><script>x()</script>"),
@@ -69,6 +77,7 @@ class TecnicosTest(base.IntegracionesTest):
         w = cls.wispro.rutas
         w["/order/orders"] = coleccion(ORDENES, "status_eq")
         w["/help_desk/issues"] = coleccion(RECLAMOS)
+        w["/sale_desk/prospects"] = coleccion(PROSPECTOS)
         w["/employees"] = coleccion(EMPLEADOS)
         base_clientes = [dict(c) for c in base.CLIENTES]
         base_clientes[0].update(phone_mobile="+54 9 3476 15-123456", phone="", email="ana@ejemplo.com")
@@ -92,7 +101,7 @@ class TecnicosTest(base.IntegracionesTest):
         self.assertEqual(d["errores"], [])
         self.assertEqual(d["empleados"], [{"id": U(501), "nombre": "Franco Técnico"}, {"id": U(502), "nombre": "Nino Técnico"}])
         # Por hora; las que no tienen fecha, al final; las terminadas no van.
-        self.assertEqual([o["numero"] for o in d["ordenes"]], [2, 1, 3])
+        self.assertEqual([o["numero"] for o in d["ordenes"]], [2, 1, 5, 6, 3])
         por = {o["numero"]: o for o in d["ordenes"]}
         self.assertEqual((por[1]["tipo"], por[1]["tecnico"], por[1]["estado"]), ("installation", "Franco Técnico", "pending"))
         ficha = por[1]["cliente"]
@@ -142,9 +151,28 @@ class TecnicosTest(base.IntegracionesTest):
             d = self.ok("GET", f"/api/tecnicos/agenda?red={red}")
         finally:
             self.wispro.rutas["/help_desk/issues"] = antes
-        self.assertEqual(len(d["ordenes"]), 3)
+        self.assertEqual(len(d["ordenes"]), 5)
         self.assertEqual(d["reclamos"], [])
         self.assertTrue(any("reclamos" in e for e in d["errores"]), d["errores"])
+
+    def test_orden_de_un_prospecto(self):
+        red = self.red("Prospectos")
+        por = {o["numero"]: o["cliente"] for o in self.ok("GET", f"/api/tecnicos/agenda?red={red}")["ordenes"]}
+        p = por[5]
+        self.assertTrue(p["prospecto"])
+        self.assertEqual((p["direccion"], p["ubicacion"]), ("Belgrano 1250, Carcarañá", [-61.1534, -32.8567]))
+        self.assertEqual((p["contrato"], p["ont"]), (None, None))
+        self.assertEqual(por[6]["contrato"], 391)  # el que ya tiene contrato muestra la ficha del contrato
+
+    def test_falla_prospectos(self):
+        red = self.red("Falla prospectos")
+        antes = self.wispro.rutas.pop("/sale_desk/prospects")
+        try:
+            d = self.ok("GET", f"/api/tecnicos/agenda?red={red}")
+        finally:
+            self.wispro.rutas["/sale_desk/prospects"] = antes
+        self.assertEqual(len(d["ordenes"]), 5)
+        self.assertTrue(any("prospectos" in e for e in d["errores"]), d["errores"])
 
     def test_no_repite_lecturas(self):
         red = self.red("Caché")

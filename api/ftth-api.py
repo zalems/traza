@@ -3015,7 +3015,8 @@ class DatosAgenda:
         self.avisos = []
         pedidos = {"los empleados": [_HILOS_WISPRO.submit(w.todo, "/employees")],
                    "las órdenes": [_HILOS_WISPRO.submit(w.todo, "/order/orders", status_eq=e) for e in ORDEN_ABIERTA],
-                   "los reclamos": [_HILOS_WISPRO.submit(w.todo, "/help_desk/issues")]}
+                   "los reclamos": [_HILOS_WISPRO.submit(w.todo, "/help_desk/issues")],
+                   "los prospectos": [_HILOS_WISPRO.submit(w.todo, "/sale_desk/prospects")]}
         leido, falla = {}, None
         for nombre, tareas in pedidos.items():
             try:
@@ -3030,6 +3031,7 @@ class DatosAgenda:
         ordenes = {o.get("id"): o for o in leido.get("las órdenes", []) if o.get("state") in ORDEN_ABIERTA}
         self.ordenes = list(ordenes.values())
         self.reclamos = leido.get("los reclamos", [])
+        self.prospectos = {p["id"]: p for p in leido.get("los prospectos", []) if p.get("id")}
 
 
 def reclamo_abierto(r: dict) -> bool:
@@ -3092,18 +3094,30 @@ class FichasTecnicos:
         return None
 
 
+def ficha_prospecto(p: dict) -> dict:
+    """La ficha de quien todavía no tiene contrato: la orden de un alta apunta al prospecto."""
+    g = p.get("gps_point") if isinstance(p.get("gps_point"), dict) else {}
+    calle = " ".join(str(x).strip() for x in (g.get("street"), g.get("number")) if x not in (None, ""))
+    lugar = ", ".join(x for x in (calle, str(g.get("city") or "").strip()) if x)
+    return {"prospecto": True, "nombre": None, "contrato": None, "estado": None, "direccion": texto_corto(lugar, 200),
+            "telefono": None, "ubicacion": ubicacion(g.get("latitude"), g.get("longitude")), "nap": None, "puerto": None,
+            "sn": None, "ont": None}
+
+
 def agenda_json(da: DatosAgenda, fichas: FichasTecnicos) -> dict:
     nombres = {e["id"]: texto_corto(e.get("name"), 80) or "Sin nombre" for e in da.empleados}
     por_id = {r.get("id"): r for r in da.reclamos}
     ordenes = []
     for o in da.ordenes:
         r = por_id.get(o.get("ticketable_id")) or por_id.get(o.get("orderable_id")) or {}
+        p = da.prospectos.get(o.get("orderable_id"))
         ordenes.append({
             "id": o.get("id"), "numero": o.get("sequential_id"), "tipo": texto_corto(o.get("kind"), 30),
             "estado": o.get("state"), "inicio": texto_corto(o.get("start_at"), 40), "fin": texto_corto(o.get("end_at"), 40),
             "tecnico_id": o.get("employee_id"), "tecnico": nombres.get(o.get("employee_id")),
             "descripcion": texto_plano(o.get("description")), "reclamo": r.get("public_id"),
-            "cliente": fichas.buscar(o.get("orderable_id"), o.get("ticketable_id"), r.get("contract_id"), r.get("client_id"))})
+            "cliente": fichas.buscar(o.get("orderable_id"), o.get("ticketable_id"), r.get("contract_id"), r.get("client_id"),
+                                     p and p.get("contract_id")) or (ficha_prospecto(p) if p else None)})
     ordenes.sort(key=lambda o: (momento(o["inicio"]) is None, momento(o["inicio"]) or 0, str(o["numero"])))
     reclamos = [{
         "id": r.get("id"), "numero": r.get("public_id"), "titulo": texto_plano(r.get("title"), 200),
