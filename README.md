@@ -44,6 +44,10 @@ se consultan recién cuando alguien las elige.
   botones son más altos, para el dedo. La página es **oscura**; en el menú de
   la sesión se pasa al aspecto **claro** (conviene en la calle, a pleno sol)
   y queda así en ese navegador.
+- **La app de los técnicos.** En `/app/`: órdenes, reclamos, clientes y caídas,
+  para mirar desde el teléfono (lee Wispro y la OLT; no cambia nada). Se agrega a
+  la pantalla de inicio desde el menú del navegador (en el iPhone, Safari →
+  Compartir → Agregar a inicio).
 - **Filtros.** El menú "Filtros" de la barra dice cuántos elementos de cada
   tipo hay en la red (y los metros de cada tipo de cable) y deja ocultar los
   que estorban: destildando "Postes" o "Clientes" el mapa queda con las cajas,

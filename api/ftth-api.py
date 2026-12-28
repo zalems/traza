@@ -78,6 +78,10 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   GET    /api/integracion/sincronizacion?red=ID   la rutina que sincroniza con Wispro: {activa, cada_s, naps,
                                        ultima: {cuando, altas, vinculados, cambios, movidos, bajas, naps_creadas,
                                        omitidos, error, duracion_s}}
+  GET    /api/tecnicos/agenda?red=ID[&refrescar=1]   para la app de los técnicos: {empleados, ordenes (sin
+                                       terminar), reclamos (abiertos)} de Wispro, cada uno con la ficha del
+                                       cliente (teléfono, dirección, ubicación, caja, ONT). Solo lectura
+  GET    /api/tecnicos/clientes?red=ID&q=TEXTO   hasta 30 fichas: por nombre, contrato, dirección, NAP o serie
   POST   /api/integracion/nap/medir    {elemento}: potencia en vivo de las ONTs de la NAP, por Wispro
   POST   /api/integracion/cliente/medir  {elemento}
   POST   /api/integracion/nap/importar {elemento, contratos}: agrega al mapa los clientes que faltan
@@ -113,6 +117,7 @@ import fcntl
 import getpass
 import hashlib
 import hmac
+import html
 import http.client
 import json
 import logging
@@ -2679,11 +2684,11 @@ class Wispro:
             raise IntegracionError("respondió algo inesperado")
         return data
 
-    def todo(self, ruta: str) -> list:
-        """Una colección completa, página por página."""
+    def todo(self, ruta: str, **filtros) -> list:
+        """Una colección completa, página por página (con los filtros que acepte Wispro)."""
         out = []
         for pagina in range(1, MAX_PAGINAS + 1):
-            data = self.get(ruta, page=pagina, per_page=1000)
+            data = self.get(ruta, page=pagina, per_page=1000, **filtros)
             items = data.get("data")
             if not isinstance(items, list):
                 raise IntegracionError("respondió algo inesperado")
@@ -2971,6 +2976,159 @@ class DatosWispro:
             "nap": c.get("nap_id"),
             "puerto": puerto_nap(c),
         }
+
+
+# ------------------------------------------------- la app de los técnicos
+# Las órdenes y los reclamos de Wispro, solo para mirar. La referencia de Wispro no muestra una
+# respuesta real de /order/orders: lo que falte o venga distinto queda en None y no voltea la lista.
+
+VIVE_AGENDA = 60  # s
+MAX_FICHAS = 30
+ORDEN_ABIERTA = ("pending", "to_reschedule")
+RECLAMO_TERMINADO = ("closed", "finalized")
+
+
+def texto_plano(valor, limite: int = 2000):
+    """Un texto de Wispro sin etiquetas HTML (las descripciones pueden traerlas)."""
+    t = re.sub(r"(?is)<(script|style)\b.*?</\1\s*>", " ", str(valor or ""))
+    t = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", t)
+    t = html.unescape(re.sub(r"<[^<>]*>", "", t)).replace("\xa0", " ")
+    t = "\n".join(re.sub(r"[ \t]+", " ", linea).strip() for linea in t.splitlines())
+    return texto_corto(re.sub(r"\n{3,}", "\n\n", t), limite)
+
+
+def telefono_de(cli: dict):
+    """El celular del cliente o, si no tiene, el fijo."""
+    for campo in ("phone_mobile", "phone"):
+        t = texto_corto(cli.get(campo), 60)
+        if t and len(re.sub(r"\D", "", t)) >= 6:
+            return t
+    return None
+
+
+class DatosAgenda:
+    """Una lectura de empleados, órdenes abiertas y reclamos. Lo que no se pudo leer queda vacío
+    y anotado en avisos; si no se pudo leer nada, se lanza la falla."""
+
+    def __init__(self, w):
+        self.cuando = now_iso()
+        self.avisos = []
+        pedidos = {"los empleados": [_HILOS_WISPRO.submit(w.todo, "/employees")],
+                   "las órdenes": [_HILOS_WISPRO.submit(w.todo, "/order/orders", status_eq=e) for e in ORDEN_ABIERTA],
+                   "los reclamos": [_HILOS_WISPRO.submit(w.todo, "/help_desk/issues")]}
+        leido, falla = {}, None
+        for nombre, tareas in pedidos.items():
+            try:
+                leido[nombre] = [x for t in tareas for x in t.result()]
+            except IntegracionError as err:
+                falla = err
+                self.avisos.append(f"Wispro, {nombre}: {err}.")
+        if not leido:
+            raise falla
+        self.empleados = [e for e in leido.get("los empleados", []) if e.get("id")]
+        # (si Wispro ignorara el filtro, vendrían todas y repetidas)
+        ordenes = {o.get("id"): o for o in leido.get("las órdenes", []) if o.get("state") in ORDEN_ABIERTA}
+        self.ordenes = list(ordenes.values())
+        self.reclamos = leido.get("los reclamos", [])
+
+
+def reclamo_abierto(r: dict) -> bool:
+    return r.get("state") not in RECLAMO_TERMINADO and not r.get("closed_at") and not r.get("finalized_at")
+
+
+class FichasTecnicos:
+    """La ficha de un cliente como la usa un técnico en la calle: a quién llamar, adónde ir, en qué
+    caja está y cómo llega su señal. No lleva claves, documentos ni correos."""
+
+    def __init__(self, dw, dp):
+        self.dw, self.dp = dw, dp
+        self.umbrales = umbrales_de(dp.umbrales) if dp is not None else None
+        self.de_cliente = {}
+        for c in dw.contratos if dw is not None else []:
+            self.de_cliente.setdefault(c.get("client_id"), []).append(c)
+        self.ont_de = {}
+        for m in dp.onts if dp is not None and dw is not None else []:
+            c = contrato_de_ont(dw, m)
+            if c is not None:
+                self.ont_de.setdefault(c.get("id"), m)
+
+    def ont(self, contrato_id):
+        m = self.ont_de.get(contrato_id)
+        if m is None:
+            return None
+        nivel = nivel_ont(m, self.umbrales)
+        return {"nivel": nivel, "rx": m["rx"], "interfaz": m["interfaz"], "cuando": m["cuando"],
+                "motivo": tipo_causa(m["causa"]) if nivel == "caida" else None,
+                "ultima_caida": m["ultima_caida"]}
+
+    def contrato(self, c: dict) -> dict:
+        d = self.dw.contrato(c)
+        cli = self.dw.clientes.get(c.get("client_id")) or {}
+        return {"nombre": d["cliente"], "contrato": d["numero"], "estado": d["estado"], "direccion": d["direccion"],
+                "telefono": telefono_de(cli), "ubicacion": d["ubicacion"],
+                "nap": texto_corto((self.dw.naps_por_id.get(d["nap"]) or {}).get("name"), 80), "puerto": d["puerto"],
+                "sn": d["sn"], "ont": self.ont(c.get("id"))}
+
+    def buscar(self, *ids):
+        """La ficha de lo primero que se reconozca (un contrato o un cliente); None si nada."""
+        if self.dw is None:
+            return None
+        for i in ids:
+            if not i:
+                continue
+            if i in self.dw.por_id:
+                return self.contrato(self.dw.por_id[i])
+            cli = self.dw.clientes.get(i)
+            if cli is not None:
+                suyos = self.de_cliente.get(i, [])
+                if len(suyos) == 1:
+                    return self.contrato(suyos[0])
+                calle = " ".join(str(x).strip() for x in (cli.get("street"), cli.get("number")) if x not in (None, ""))
+                # Con varios contratos no se adivina de cuál se trata.
+                return {"nombre": texto_corto(cli.get("name"), 120) or "", "contrato": None, "estado": None,
+                        "direccion": texto_corto(calle or cli.get("address"), 200), "telefono": telefono_de(cli),
+                        "ubicacion": ubicacion(cli.get("latitude"), cli.get("longitude")), "nap": None, "puerto": None,
+                        "sn": None, "ont": None, "contratos": len(suyos)}
+        return None
+
+
+def agenda_json(da: DatosAgenda, fichas: FichasTecnicos) -> dict:
+    nombres = {e["id"]: texto_corto(e.get("name"), 80) or "Sin nombre" for e in da.empleados}
+    por_id = {r.get("id"): r for r in da.reclamos}
+    ordenes = []
+    for o in da.ordenes:
+        r = por_id.get(o.get("ticketable_id")) or por_id.get(o.get("orderable_id")) or {}
+        ordenes.append({
+            "id": o.get("id"), "numero": o.get("sequential_id"), "tipo": texto_corto(o.get("kind"), 30),
+            "estado": o.get("state"), "inicio": texto_corto(o.get("start_at"), 40), "fin": texto_corto(o.get("end_at"), 40),
+            "tecnico_id": o.get("employee_id"), "tecnico": nombres.get(o.get("employee_id")),
+            "descripcion": texto_plano(o.get("description")), "reclamo": r.get("public_id"),
+            "cliente": fichas.buscar(o.get("orderable_id"), o.get("ticketable_id"), r.get("contract_id"), r.get("client_id"))})
+    ordenes.sort(key=lambda o: (momento(o["inicio"]) is None, momento(o["inicio"]) or 0, str(o["numero"])))
+    reclamos = [{
+        "id": r.get("id"), "numero": r.get("public_id"), "titulo": texto_plano(r.get("title"), 200),
+        "descripcion": texto_plano(r.get("description")), "estado": texto_corto(r.get("state"), 30),
+        "creado": texto_corto(r.get("created_at"), 40), "tecnico_id": r.get("assignable_id"),
+        "tecnico": nombres.get(r.get("assignable_id")), "cliente": fichas.buscar(r.get("contract_id"), r.get("client_id"))}
+        for r in da.reclamos if reclamo_abierto(r)]
+    reclamos.sort(key=lambda r: -(momento(r["creado"]) or 0))
+    empleados = sorted(({"id": i, "nombre": n} for i, n in nombres.items()), key=lambda e: normalizado(e["nombre"]))
+    return {"leido": da.cuando, "empleados": empleados, "ordenes": ordenes, "reclamos": reclamos}
+
+
+def buscar_fichas(dw, fichas: FichasTecnicos, texto: str) -> dict:
+    """Los contratos que tienen todas las palabras, en cualquier orden y sin tildes."""
+    partes = [p for p in re.split(r"[^a-z0-9]+", normalizado(texto)) if p]
+    hallados = []
+    for c in dw.contratos:
+        d = dw.contrato(c)
+        donde = normalizado(" ".join(str(x) for x in (
+            d["cliente"], d["numero"], d["direccion"], d["sn"], (dw.naps_por_id.get(d["nap"]) or {}).get("name")) if x))
+        if all(p in donde for p in partes):
+            exacto = str(d["numero"]) == texto.strip().lstrip("#")
+            hallados.append((not exacto, normalizado(d["cliente"]), d["numero"] or 0, c))
+    hallados.sort(key=lambda h: h[:3])
+    return {"clientes": [fichas.contrato(h[3]) for h in hallados[:MAX_FICHAS]], "mas": len(hallados) > MAX_FICHAS}
 
 
 class DatosPanel:
@@ -5042,6 +5200,35 @@ class Integraciones:
             out["errores"].extend(getattr(valor, "avisos", ()))
             res[nombre] = valor
         return res["wispro"], res["panel"]
+
+    def agenda_tecnicos(self, red_id: int, refrescar: bool) -> dict:
+        """Las órdenes y los reclamos abiertos de Wispro, con la ficha de cada cliente."""
+        out = {"configurada": self.estado(red_id), "errores": [], "leido": None, "empleados": [], "ordenes": [], "reclamos": []}
+        w = self.wispro(red_id)
+        if w is None:
+            return out
+        agenda = _HILOS.submit(self._guardado, ("tecnicos", red_id), VIVE_AGENDA, lambda: DatosAgenda(w), refrescar, True)
+        dw, dp = self._leer(red_id, False, out)
+        try:
+            da, falla = agenda.result(timeout=PLAZO_DATOS)
+        except FuturesTimeout:
+            da, falla = self._ultimo(("tecnicos", red_id)), IntegracionError("está tardando en responder")
+        except IntegracionError as err:
+            da, falla = None, err
+        if falla is not None:
+            out["errores"].append(f"Wispro, órdenes y reclamos: {falla}"
+                                  + (f"; se muestra lo leído {hace_texto(da.cuando)}." if da is not None else "."))
+        if da is not None:
+            out["errores"].extend(da.avisos)
+            out.update(agenda_json(da, FichasTecnicos(dw, dp)))
+        return out
+
+    def clientes_tecnicos(self, red_id: int, texto: str) -> dict:
+        out = {"configurada": self.estado(red_id), "errores": [], "clientes": [], "mas": False}
+        dw, dp = self._leer(red_id, False, out)
+        if dw is not None:
+            out.update(buscar_fichas(dw, FichasTecnicos(dw, dp), texto))
+        return out
 
     def _panel_json(self, dp):
         return {"leido": dp.leido, "onts": dp.total, "olts": dp.olts, "umbrales": dp.umbrales}
@@ -7286,6 +7473,16 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/olt", "/api/olt/ont", "/api/olt/historia", "/api/olt/trafico", "/api/olt/caidas",
                     "/api/olt/caidas.csv", "/api/olt/cambios") and method == "GET":
             return self.route_olt(path, q)
+        if path in ("/api/tecnicos/agenda", "/api/tecnicos/clientes") and method == "GET":
+            if self.integraciones is None:
+                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Las integraciones no están disponibles en este servidor.")
+            red_id = self.red_param(q("red"))
+            if path == "/api/tecnicos/agenda":
+                return HTTPStatus.OK, self.integraciones.agenda_tecnicos(red_id, q("refrescar") == "1")
+            texto = q("q").strip()[:80]
+            if len(re.sub(r"[^a-z0-9]", "", normalizado(texto))) < 2:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Escribí al menos dos letras o números.")
+            return HTTPStatus.OK, self.integraciones.clientes_tecnicos(red_id, texto)
         if path.startswith("/api/olt/equipos"):
             return self.route_equipos(method, path, q, user)
 

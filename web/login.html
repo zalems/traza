@@ -167,7 +167,9 @@
     document.addEventListener('touchstart', () => {}, { passive: true });
 
     // La posición del mapa viaja en el #hash y se conserva al entrar.
-    const destino = './' + location.hash;
+    // La app de los técnicos pide volver a ella (solo esa: otra dirección no se acepta).
+    const volver = new URLSearchParams(location.search).get('volver');
+    const destino = volver === '/app/' ? volver : './' + location.hash;
 
     // Si ya hay sesión, no hay nada que pedir.
     fetch('auth/session', { cache: 'no-store' }).then((res) => {

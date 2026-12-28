@@ -944,6 +944,17 @@ app_block() {
         return 302 /login.html;
     }
 
+    # La app de los técnicos: sin sesión, a la entrada y de vuelta a la app.
+    location /app/ {
+        error_page 401 = @entrar_app;
+        try_files \$uri \$uri/ =404;
+        expires -1;
+    }
+
+    location @entrar_app {
+        return 302 /login.html?volver=/app/;
+    }
+
     location = /auth/check {
         internal;
         proxy_pass http://127.0.0.1:$AUTH_PORT/auth/check;

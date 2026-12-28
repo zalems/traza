@@ -1,5 +1,23 @@
 # Cambios
 
+## 0.21.0 · 28/12/2026
+
+La app de los técnicos, primera etapa: consulta desde el teléfono, en `/app/`. No escribe
+nada en Wispro ni en la OLT. Cambian la API, el visor y la configuración de nginx. Sin
+cambios en la base.
+
+- **`/app/`**: órdenes sin terminar por día, reclamos abiertos, buscador de clientes y
+  caídas de ahora, con la dirección, la caja, la potencia, «Llamar», «WhatsApp» y «Cómo
+  llegar». Cada técnico elige quién es y queda recordado en ese teléfono. Se agrega a la
+  pantalla de inicio en Android y en iPhone.
+- **API:** `GET /api/tecnicos/agenda` y `GET /api/tecnicos/clientes`, solo de las redes que
+  el usuario puede ver. Wispro se lee a lo sumo una vez por minuto. Si no contesta una de
+  las lecturas (órdenes, reclamos o empleados) se muestran las otras y se avisa.
+- **Entrada:** sin sesión, `/app/` lleva a la página de entrada y vuelve a la app.
+- `herramientas/muestras-tecnicos.py`: muestra cómo responde Wispro a órdenes, reclamos y
+  empleados, sin datos personales. **Falta correrlo:** la referencia de Wispro no trae un
+  ejemplo de las órdenes y esto se probó contra un Wispro falso.
+
 ## 0.20.0 · 21/12/2026
 
 A qué puerto PON pega cada NAP. Cambia solo el visor: sin cambios en la API ni en la base
