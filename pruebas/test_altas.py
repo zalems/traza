@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""El laboratorio de las altas: un Wispro simulado que se comporta como el real (respuestas tomadas
+el 28/12/2026): autorizar la ONT, la MAC de la WAN que Wispro trae solo un rato después y
+«Aplicar cambios» del MikroTik. Nada de esto toca el Wispro real.
+
+  python3 -m unittest pruebas/test_altas.py -v
+"""
+
+import os
+import sys
+import threading
+import time
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_integraciones as base  # noqa: E402
+import test_tecnicos as tecnicos  # noqa: E402
+
+U, TOKEN, api = base.U, base.TOKEN, base.api
+SERIE, MAC = "48575443AABBCCDD", "48:27:C5:D3:6F:E8"
+OLT, MIKROTIK = U(900), U(950)
+
+
+class Laboratorio:
+    """Lo que guardan Wispro, la OLT y el MikroTik, con demoras cortas."""
+
+    def __init__(self, falso):
+        self.falso, self.candado = falso, threading.Lock()
+        self.tarda_mac, self.tarda_aplicar = 0.2, 0.2
+        self.autoriza, self.trae_mac, self.aplica = "bien", True, "succeed"
+        self.estado, self.aplicaciones, self.a_la_vez, self.maximo = "succeed", [], 0, 0
+        self.sueltas = [{"frame": "0", "board": "15", "port": "11", "number": "5", "serial": SERIE, "interface": "0/15/11:5",
+                         "authorized": False, "online": None, "description": "", "nni_type": None},
+                        {"frame": "0", "board": "15", "port": "2", "number": "1", "serial": "4857544300000001",
+                         "interface": "0/15/2:1", "authorized": True, "online": True, "description": "de otro cliente"}]
+        self.contratos = {n: self.contrato(n) for n in (957, 958)}
+        r, e = falso.rutas, falso.escrituras
+        falso.escritos.clear()
+        r[f"/olts/{OLT}/onts_from_olt"] = lambda q, h: (200, self.sueltas)  # una lista sola, sin «data»
+        r["/mikrotiks/" + MIKROTIK] = lambda q, h: (200, {"status": 200, "data": {
+            "id": MIKROTIK, "apply_changes_state": self.estado, "user": "wispro", "pass": "clave-del-router"}})
+        for c in self.contratos.values():
+            r[f"/contracts/{c['id']}"] = lambda q, h, c=c: (200, {"status": 200, "data": dict(c)})
+            e[("PUT", f"/contracts/{c['id']}")] = lambda d, c=c: (c.update(d), (200, {"status": 200, "data": dict(c)}))[1]
+        e[("POST", f"/olts/{OLT}/onts/authorize_or_reconfigure")] = self.autorizar
+        e[("PUT", f"/mikrotiks/{MIKROTIK}/apply_changes")] = self.aplicar
+
+    @staticmethod
+    def contrato(n):
+        return {"id": U(3000 + n), "public_id": n, "client_id": U(101), "state": "enabled", "ip": f"10.46.0.{n - 900}",
+                "olt_id": OLT, "server_configuration_id": MIKROTIK, "mikrotik_interface_id": U(960), "plan_id": U(970),
+                "dhcp_enabled": True, "olt_wan_provisioning": True, "ont_id": None, "ont_serial_number": None,
+                "interface_gpon": None, "ont_number": None, "mac_address": None, "nap_id": None, "address_street": "Belgrano",
+                "address_number": "10", "latitude": "-26.1801", "longitude": "-58.1661", "wifi_password": "clave-wifi", "pppoe_password": "clave-ppp"}
+
+    def autorizar(self, d):
+        ont = d["ont"]
+        c = next(c for c in self.contratos.values() if c["id"] == ont["contract_id"])
+        if self.autoriza == "rechaza":
+            return 200, {"status": 400, "message": "ont_not_found"}
+        c.update(ont_id=U(990), ont_serial_number=ont["serial"], interface_gpon="0/15/11", ont_number="5")
+        if self.trae_mac:
+            threading.Timer(self.tarda_mac, lambda: c.update(mac_address=c["mac_address"] or MAC)).start()
+        if self.autoriza == "sin respuesta":  # lo hizo, pero contesta mal
+            return 500, {"message": "Server error"}
+        return 200, {"id": c["id"], "ont_id": U(990), "feedback": "ONT autorizada correctamente"}
+
+    def aplicar(self, d):
+        with self.candado:
+            self.a_la_vez += 1
+            self.maximo = max(self.maximo, self.a_la_vez)
+            self.estado = "processing"
+            self.aplicaciones.append(time.monotonic())
+
+        def fin():
+            with self.candado:
+                self.a_la_vez -= 1
+                self.estado = self.aplica
+        threading.Timer(self.tarda_aplicar, fin).start()
+        return 200, {"status": 200, "data": {"id": MIKROTIK, "apply_changes_state": "processing"}}
+
+
+class AltasTest(tecnicos.TecnicosTest):
+    def setUp(self):
+        for nombre, valor in (("ALTA_CADA", 0.05), ("ALTA_ESPERA_MAC", 1.5), ("ALTA_ESPERA_APLICAR", 1.5), ("ALTA_SIN_CAMBIO", 0.5)):
+            self.addCleanup(setattr, api, nombre, getattr(api, nombre))
+            setattr(api, nombre, valor)
+        self.lab = Laboratorio(self.wispro)
+        contratos = [dict(c) for c in base.CONTRATOS] + list(self.lab.contratos.values())
+        antes = self.wispro.rutas["/contracts"]
+        self.addCleanup(self.wispro.rutas.__setitem__, "/contracts", antes)
+        self.wispro.rutas["/contracts"] = lambda q, h: (200, {"status": 200, "meta": {}, "data": [dict(c) for c in contratos]})
+        self.r = self.red(f"Altas {self.id()}")
+
+    def ver(self, n=957):
+        return self.ok("GET", f"/api/tecnicos/alta?red={self.r}&contrato={n}")
+
+    def seguir(self, n=957, **mas):
+        return self.pedir("POST", "/api/tecnicos/alta", {"red": self.r, "contrato": n, **mas})
+
+    def hasta_que_pare(self, n=957):
+        for _ in range(200):
+            d = self.ver(n)
+            if not d["haciendo"]:
+                return d
+            time.sleep(0.05)
+        self.fail(f"no terminó: {d}")
+
+    def rutas_escritas(self):
+        return [(m, r) for m, r, _ in self.wispro.escritos]
+
+    ONT = {"serie": SERIE, "interfaz": "0/15/11:5"}
+
+    def test_lista(self):
+        d = self.ok("GET", f"/api/tecnicos/altas?red={self.r}")
+        self.assertTrue(d["habilitado"])
+        self.assertEqual([(a["contrato"], a["paso"]) for a in d["altas"]], [(958, "ont"), (957, "ont")])
+        self.assertEqual(self.con_redes(f"/api/tecnicos/altas?red={self.r}", str(self.r)), (200, {"habilitado": False, "altas": [], "errores": []}))
+        self.assertEqual(self.con_redes(f"/api/tecnicos/alta?red={self.r}&contrato=957", str(self.r))[0], 403)
+
+    def test_alta_completa(self):
+        d = self.ver()
+        self.assertEqual((d["paso"], d["faltan"], d["haciendo"], d["falla"]), ("ont", [], None, None))
+        self.assertEqual(self.ok("GET", f"/api/tecnicos/alta/onts?red={self.r}&contrato=957")["onts"],
+                         [{"serie": SERIE, "interfaz": "0/15/11:5"}])  # solo las que no están autorizadas
+        code, d = self.seguir(**self.ONT)
+        self.assertEqual((code, d["haciendo"]), (202, "ont"))
+        d = self.hasta_que_pare()
+        self.assertEqual((d["paso"], d["falla"], d["mac"], d["ip"]), ("listo", None, MAC, "10.46.0.57"))
+        self.assertEqual(d["ont"], {"serie": SERIE, "interfaz": "0/15/11", "numero": "5"})
+        self.assertEqual(self.rutas_escritas(), [("POST", f"/olts/{OLT}/onts/authorize_or_reconfigure"),
+                                                 ("PUT", f"/mikrotiks/{MIKROTIK}/apply_changes")])
+        self.assertEqual(self.wispro.escritos[0][2], {"ont": {"contract_id": U(3957), "serial": SERIE, "interface": "0/15/11:5"}})
+        self.assertNotRegex(str(d), "clave-")
+        self.assertEqual(self.seguir()[0], 409)  # ya está: no se aplica de nuevo
+        self.assertEqual(len(self.lab.aplicaciones), 1)
+
+    def test_ont_que_ya_no_aparece(self):
+        self.lab.sueltas = self.lab.sueltas[1:]
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual(d["paso"], "ont")
+        self.assertIn("ya no aparece", d["falla"])
+        self.assertEqual(self.wispro.escritos, [])
+
+    def test_wispro_rechaza_la_ont(self):
+        self.lab.autoriza = "rechaza"
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual((d["paso"], len(self.wispro.escritos)), ("ont", 1))
+        self.assertIn("ont_not_found", d["falla"])
+
+    def test_la_autorizo_pero_contesto_mal(self):
+        # No se repite: se lee cómo quedó y se sigue.
+        self.lab.autoriza = "sin respuesta"
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual((d["paso"], d["falla"]), ("listo", None))
+        self.assertEqual(len([r for r in self.rutas_escritas() if r[0] == "POST"]), 1)
+
+    def test_la_mac_no_llega_y_se_carga_a_mano(self):
+        self.lab.trae_mac = False
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual(d["paso"], "mac")
+        self.assertIn("MAC", d["falla"])
+        self.assertEqual(self.lab.aplicaciones, [])  # sin MAC no se aplica: el router no reservaría la IP
+        self.assertEqual(self.seguir(mac="48:27:C5")[0], 400)
+        self.assertEqual(self.seguir(mac="FF:FF:FF:FF:FF:FF")[0], 400)
+        self.assertEqual(self.seguir(mac="4827-c5d3-6fe8")[0], 202)
+        d = self.hasta_que_pare()
+        self.assertEqual((d["paso"], d["mac"]), ("listo", MAC))
+
+    def test_mac_de_otro_contrato(self):
+        self.lab.trae_mac = False
+        self.lab.contratos[958].update(mac_address=MAC, ont_id=U(991))
+        self.lab.contratos[957].update(ont_id=U(990))
+        self.seguir(mac=MAC)
+        d = self.hasta_que_pare()
+        self.assertIn("#958", d["falla"])
+        self.assertEqual(self.wispro.escritos, [])
+
+    def test_aplicar_que_falla_y_se_reintenta(self):
+        self.lab.aplica = "failed"
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual(d["paso"], "servidor")
+        self.assertIn("MikroTik", d["falla"])
+        self.lab.aplica = "succeed"
+        self.assertEqual(self.seguir()[0], 202)  # sigue desde ahí: no autoriza otra vez
+        self.assertEqual(self.hasta_que_pare()["paso"], "listo")
+        self.assertEqual(len([r for r in self.rutas_escritas() if r[0] == "POST"]), 1)
+
+    def test_aplicar_que_no_termina(self):
+        self.lab.tarda_aplicar = 4
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual(d["paso"], "servidor")
+        self.assertIn("todavía", d["falla"])
+
+    def test_otro_esta_aplicando(self):
+        self.lab.estado = "processing"
+        self.lab.contratos[957].update(ont_id=U(990))
+        self.assertEqual(self.ver()["paso"], "mac")
+        self.seguir(mac=MAC)
+        d = self.hasta_que_pare()
+        self.assertEqual(d["paso"], "servidor")
+        self.assertIn("aplicando", d["falla"])
+        self.assertEqual(self.lab.aplicaciones, [])
+
+    def test_dos_toques_y_dos_tecnicos(self):
+        self.assertEqual(self.seguir(**self.ONT)[0], 202)
+        self.assertEqual(self.seguir(**self.ONT)[0], 409)
+        self.lab.contratos[958].update(ont_id=U(991))
+        self.assertEqual(self.seguir(958, mac="48:27:C5:00:00:01")[0], 202)
+        self.assertEqual((self.hasta_que_pare()["paso"], self.hasta_que_pare(958)["paso"]), ("listo", "listo"))
+        self.assertEqual(self.lab.maximo, 1)  # de a uno
+
+    def test_contrato_incompleto(self):
+        self.lab.contratos[957].update(mikrotik_interface_id=None, dhcp_enabled=False)
+        d = self.ver()
+        self.assertEqual(d["paso"], "datos")
+        self.assertEqual(d["faltan"], ["la interfaz del MikroTik", "habilitar DHCP"])
+        self.assertEqual(self.seguir(**self.ONT)[0], 409)
+        self.assertEqual(self.wispro.escritos, [])
+
+    def test_ont_obligatoria_y_contrato_de_antes(self):
+        self.assertEqual(self.seguir()[0], 400)
+        self.assertEqual(self.seguir(serie=SERIE, interfaz="0/15; rm")[0], 400)
+        self.assertEqual(self.seguir(99999, **self.ONT)[0], 404)
+        # Uno que ya funciona no es un alta: desde acá no se toca.
+        self.wispro.rutas[f"/contracts/{U(201)}"] = lambda q, h: (200, {"status": 200, "data": {
+            **self.lab.contrato(391), "id": U(201), "ont_id": U(1), "mac_address": MAC, "start_date": "2024-01-01", "created_at": "2024-01-01"}})
+        self.assertEqual(self.seguir(391)[0], 409)
+
+    def test_caja_nap(self):
+        d = self.ver()
+        self.assertIsNone(d["nap"])
+        self.assertEqual(d["naps"][0]["nombre"], "P5C4")  # la más cercana primero
+        nap = d["naps"][0]["id"]
+        self.assertEqual(self.pedir("POST", "/api/tecnicos/alta/nap", {"red": self.r, "contrato": 957, "nap": nap})[0], 200)
+        self.assertEqual(self.wispro.escritos, [("PUT", f"/contracts/{U(3957)}", {"nap_id": nap})])
+        self.assertEqual(self.ver()["nap"], "P5C4")
+        self.assertEqual(self.pedir("POST", "/api/tecnicos/alta/nap", {"red": self.r, "contrato": 957, "nap": U(77777)})[0], 400)
+
+
+# Las pruebas de las clases de las que hereda no se repiten acá.
+for _n in dir(AltasTest):
+    if _n.startswith("test_") and _n not in AltasTest.__dict__:
+        setattr(AltasTest, _n, None)
+
+
+def load_tests(loader, tests, pattern):
+    return loader.loadTestsFromTestCase(AltasTest)
+
+
+if __name__ == "__main__":
+    unittest.main()

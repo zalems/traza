@@ -1,13 +1,14 @@
 // La app de los técnicos: órdenes, reclamos, clientes y caídas, para mirar desde el teléfono.
-// Lee /api/tecnicos/… y /api/olt/caidas; lo único que escribe es lo de una orden o un reclamo (trabajo.js).
+// Lee /api/tecnicos/… y /api/olt/caidas; escribe lo de una orden o un reclamo (trabajo.js) y las altas (altas.js).
 import { duracion, filtrar, ordenar } from '../js/caidas.js';
 import { detalleCaida } from '../js/causas.js';
 import { comoLlegar, datosCliente as filasCliente, datosOrden, datosReclamo, deTecnico, fecha, leerRuta, porDia, ruta, senal, telefono,
-  textoEstado, tipoOrden, whatsapp } from './agenda.js';
+  FALTA_ALTA, textoEstado, tipoOrden, whatsapp } from './agenda.js';
+import { armarAlta } from './altas.js';
 import { armarTrabajo } from './trabajo.js';
 
 const $ = (id) => document.getElementById(id);
-const TITULOS = { ordenes: 'Órdenes', reclamos: 'Reclamos', clientes: 'Clientes', caidas: 'Caídas' };
+const TITULOS = { ordenes: 'Órdenes', reclamos: 'Reclamos', clientes: 'Clientes', caidas: 'Caídas', altas: 'Altas' };
 const REFRESCO_MS = 60000;
 const LIMITE_MS = 45000;
 
@@ -16,7 +17,7 @@ const guardar = (k, v) => { try { localStorage.setItem(`tecnicos.${k}`, v); } ca
 
 const olvidar = (k) => { try { localStorage.removeItem(`tecnicos.${k}`); } catch { /* sin almacenamiento */ } };
 
-const estado = { seccion: 'ordenes', id: null, fichas: new Map(), cerradas: new Set(), mensaje: '', red: null, quien: guardado('quien'), agenda: null, caidas: null, clientes: null,
+const estado = { seccion: 'ordenes', id: null, fichas: new Map(), cerradas: new Set(), mensaje: '', red: null, quien: guardado('quien'), agenda: null, caidas: null, altas: null, clientes: null,
   fallas: {}, cargando: 0, pedido: 0 };
 
 async function leer(ruta, opciones = {}) {
@@ -39,7 +40,7 @@ async function leer(ruta, opciones = {}) {
 function el(tag, props = {}, ...hijos) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) if (v !== null && v !== undefined) n.setAttribute(k, v);
-  n.append(...hijos.filter((h) => h !== null && h !== undefined && h !== ''));
+  n.append(...hijos.filter((h) => h !== null && h !== undefined && h !== false && h !== ''));
   return n;
 }
 const linea = (partes) => partes.filter(Boolean).join(' · ');
@@ -110,6 +111,23 @@ function tarjetaCliente(c) {
     acciones(c));
 }
 
+function tarjetaAlta(a) {
+  return el('article', {},
+    el('div', { class: 'arriba' }, el('strong', {}, FALTA_ALTA[a.paso] ?? '')),
+    titulo(nombreDe(a), 'altas', a.contrato),
+    a.direccion && el('p', {}, a.direccion),
+    verTodo());
+}
+
+// Arriba de las órdenes: las altas que falta dar, para quien las puede dar.
+function altasPendientes() {
+  const n = estado.altas?.habilitado ? estado.altas.altas.length : 0;
+  return n ? el('article', {}, el('h3', {}, el('a', { class: 'abrir', href: '#altas' }, `Altas pendientes (${n})`)),
+    el('p', { class: 'ver', 'aria-hidden': 'true' }, 'Ver las altas')) : null;
+}
+const daAlta = (c) => c?.contrato && estado.altas?.habilitado && estado.altas.altas.some((a) => a.contrato === c.contrato)
+  ? enlace('altas', c.contrato, 'Dar el alta') : null;
+
 function tarjetaCaida(c) {
   return el('article', {},
     el('div', { class: 'arriba' }, el('strong', { class: 'caida' }, detalleCaida(c)),
@@ -155,6 +173,7 @@ function fichaPorContrato(contrato) {
 function detalle() {
   const { seccion, id } = estado;
   if (estado.red === null) return [];
+  if (seccion === 'altas') return []; // va aparte, en altas.js
   if (seccion === 'clientes') return [fichaPorContrato(id)];
   const de = seccion === 'caidas' ? 'caidas' : 'agenda';
   if (!estado[de]) return estado.fallas[de] ? [] : [vacio('Leyendo…')];
@@ -171,7 +190,7 @@ function detalle() {
     const o = ordenes.find((x) => String(x.id) === id);
     if (!o) return [vacio('Esta orden ya no está entre las pendientes.')];
     const r = o.reclamo && reclamos.find((x) => x.numero === o.reclamo);
-    return [fichaCliente(o.cliente), texto(o.descripcion),
+    return [fichaCliente(o.cliente), daAlta(o.cliente), texto(o.descripcion),
       ficha('Orden', datosOrden(o), r ? enlace('reclamos', r.id, `Ver el reclamo ${r.numero}`) : o.reclamo && el('p', { class: 'gris' }, `Del reclamo ${o.reclamo}`))];
   }
   const r = reclamos.find((x) => String(x.id) === id);
@@ -182,6 +201,7 @@ function detalle() {
 
 function tituloDetalle() {
   const { seccion, id, agenda } = estado;
+  if (seccion === 'altas') return `Alta #${id}`;
   if (seccion === 'clientes') return `Cliente #${id}`;
   if (seccion === 'caidas') return 'Caída';
   const x = agenda?.[seccion].find((y) => String(y.id) === id);
@@ -203,16 +223,23 @@ function cuerpo() {
     const lista = ordenar(filtrar(estado.caidas.ahora ?? []));
     return lista.length ? lista.map(tarjetaCaida) : [vacio('No hay clientes caídos ahora.')];
   }
+  if (estado.seccion === 'altas') {
+    if (!estado.altas) return estado.fallas.altas ? [] : [vacio('Leyendo Wispro…')];
+    if (!estado.altas.habilitado) return [vacio('Las altas desde la app están en prueba: por ahora las da quien administra.')];
+    return estado.altas.altas.length ? estado.altas.altas.map(tarjetaAlta) : [vacio('No hay altas pendientes.')];
+  }
   if (!a) return estado.fallas.agenda ? [] : [vacio('Leyendo Wispro…')];
   if (!a.configurada.wispro) return [vacio('Esta red no está conectada con Wispro.')];
   const mios = deTecnico(a[estado.seccion], estado.quien);
-  if (!mios.length) return [vacio(estado.seccion === 'ordenes' ? 'No hay órdenes pendientes.' : 'No hay reclamos abiertos.')];
+  const altas = estado.seccion === 'ordenes' ? altasPendientes() : null;
+  if (!mios.length) return [altas, vacio(estado.seccion === 'ordenes' ? 'No hay órdenes pendientes.' : 'No hay reclamos abiertos.')];
   if (estado.seccion === 'reclamos') return mios.map(tarjetaReclamo);
-  return porDia(mios).flatMap((g) => [el('h2', {}, `${g.titulo} (${g.ordenes.length})`), ...g.ordenes.map(tarjetaOrden)]);
+  return [altas, ...porDia(mios).flatMap((g) => [el('h2', {}, `${g.titulo} (${g.ordenes.length})`), ...g.ordenes.map(tarjetaOrden)])];
 }
 
 function avisos() {
-  const de = { ordenes: 'agenda', reclamos: 'agenda', clientes: 'clientes', caidas: 'caidas' }[estado.seccion];
+  const de = { ordenes: 'agenda', reclamos: 'agenda', clientes: 'clientes', caidas: 'caidas', altas: 'altas' }[estado.seccion];
+  if (estado.seccion === 'altas' && estado.id !== null) return [];
   return [estado.fallas[de], ...(estado[de]?.errores ?? [])].filter(Boolean).map((t) => el('p', { class: 'aviso', role: 'status' }, t));
 }
 
@@ -238,6 +265,8 @@ const mostrarTrabajo = armarTrabajo({
   },
   alAnotar: () => cargar(true),
 });
+const mostrarAlta = armarAlta({ pedir: leer, el, fichaCliente, alCambiar: () => cargar() });
+const loDelAlta = () => (estado.seccion === 'altas' && /^\d{1,9}$/.test(estado.id ?? '') && estado.red !== null ? { red: estado.red, contrato: Number(estado.id) } : null);
 // Una lectura que venía de antes del cierre todavía puede traerla.
 const sinCerradas = () => {
   for (const s of estado.agenda ? ['ordenes', 'reclamos'] : []) estado.agenda[s] = estado.agenda[s].filter((x) => !estado.cerradas.has(x.id));
@@ -246,7 +275,7 @@ const sinCerradas = () => {
 function dibujar() {
   const abierto = estado.id !== null;
   $('titulo').textContent = abierto ? tituloDetalle() : TITULOS[estado.seccion];
-  $('volver').hidden = !abierto;
+  $('volver').hidden = !abierto && estado.seccion !== 'altas';
   $('buscar').hidden = abierto || estado.seccion !== 'clientes';
   $('quien').hidden = !['ordenes', 'reclamos'].includes(estado.seccion);
   $('filtros').hidden = abierto || ($('quien').hidden && $('red').hidden);
@@ -257,12 +286,13 @@ function dibujar() {
     reclamos: estado.agenda && deTecnico(estado.agenda.reclamos, estado.quien).length,
     caidas: estado.caidas?.cuentas?.ahora };
   for (const b of document.querySelectorAll('nav button')) {
-    if (b.dataset.ir === estado.seccion) b.setAttribute('aria-current', 'page');
+    if (b.dataset.ir === (estado.seccion === 'altas' ? 'ordenes' : estado.seccion)) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
     const n = b.querySelector('b');
     if (n) n.textContent = cuantos[b.dataset.ir] ?? '';
   }
   mostrarTrabajo(loAbierto());
+  mostrarAlta(loDelAlta());
   $('lista').replaceChildren(...(estado.mensaje && !abierto ? [el('p', { class: 'aviso bueno', role: 'status' }, estado.mensaje)] : []), ...avisos(), ...(abierto ? detalle() : cuerpo()).filter(Boolean));
 }
 
@@ -297,7 +327,7 @@ async function cargar(refrescar = false) {
   estado.cargando += 1;
   dibujar();
   await Promise.all([una('agenda', `/api/tecnicos/agenda?red=${red}${refrescar ? '&refrescar=1' : ''}`),
-    una('caidas', `/api/olt/caidas?red=${red}`)]);
+    una('caidas', `/api/olt/caidas?red=${red}`), una('altas', `/api/tecnicos/altas?red=${red}${refrescar ? '&refrescar=1' : ''}`)]);
   estado.cargando -= 1;
   dibujar();
   if (red !== estado.red) cargar();
@@ -346,11 +376,12 @@ for (const b of document.querySelectorAll('nav button')) b.addEventListener('cli
 addEventListener('hashchange', ir);
 function volver() {
   if (camino.length > 1) history.back();
-  else location.replace(`#${estado.seccion}`);
+  else location.replace(`#${estado.seccion === 'altas' && estado.id === null ? 'ordenes' : estado.seccion}`);
 }
 $('volver').addEventListener('click', volver);
 $('actualizar').addEventListener('click', () => {
   for (const f of estado.fichas.values()) f.cuando = 0;
+  mostrarAlta(loDelAlta(), true);
   cargar(true);
 });
 $('quien').addEventListener('change', () => { estado.quien = $('quien').value; guardar('quien', estado.quien); dibujar(); });
@@ -359,7 +390,7 @@ function elegirRed(red) {
   $('red').value = red;
   estado.red = red;
   guardar('red', estado.red);
-  Object.assign(estado, { agenda: null, caidas: null, clientes: null, fallas: {} });
+  Object.assign(estado, { agenda: null, caidas: null, altas: null, clientes: null, fallas: {} });
   estado.fichas.clear();
   $('texto').value = '';
   dibujar();

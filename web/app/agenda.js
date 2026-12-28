@@ -120,7 +120,7 @@ export function datosCliente(c, detalle, ahora = Date.now()) {
 }
 
 // La dirección de cada pantalla: #seccion o #seccion/lo-que-se-abrió.
-export const SECCIONES = ['ordenes', 'reclamos', 'clientes', 'caidas'];
+export const SECCIONES = ['ordenes', 'reclamos', 'clientes', 'caidas', 'altas'];
 export const ruta = (seccion, id) => `#${seccion}/${encodeURIComponent(id)}`;
 export function leerRuta(hash) {
   // Un tercer dato dice de qué red es: va en los enlaces que quedan en Wispro.
@@ -137,4 +137,21 @@ export function leerRuta(hash) {
 export function medidas(ancho, alto, lado) {
   const k = Math.min(1, lado / Math.max(ancho, alto));
   return [Math.max(1, Math.round(ancho * k)), Math.max(1, Math.round(alto * k))];
+}
+
+// Los pasos de un alta, en orden: cada uno hecho, haciendo, el que sigue o el que falta.
+const PASOS_ALTA = [['datos', 'Datos del contrato'], ['ont', 'Autorizar la ONT'], ['mac', 'MAC de la WAN'], ['servidor', 'Actualizar el servidor']];
+export const FALTA_ALTA = { datos: 'Faltan datos en Wispro', ont: 'Falta autorizar la ONT', mac: 'Falta la MAC', servidor: 'Falta actualizar el servidor' };
+export function pasosAlta(a) {
+  const actual = a.haciendo ?? a.paso;
+  const va = actual === 'listo' ? PASOS_ALTA.length : PASOS_ALTA.findIndex(([p]) => p === actual);
+  const detalles = {
+    datos: a.faltan.length ? `Falta en Wispro: ${a.faltan.join(', ')}.` : null,
+    ont: a.ont ? [a.ont.serie, a.ont.interfaz && `PON ${a.ont.interfaz}${a.ont.numero ? `:${a.ont.numero}` : ''}`].filter(Boolean).join(' · ')
+      : a.haciendo === 'ont' ? 'Puede tardar un minuto.' : null,
+    mac: a.mac ?? (a.haciendo === 'mac' ? 'Wispro la trae sola de la ONT. Suele tardar unos dos minutos.' : null),
+    servidor: va > 3 && a.ip ? `IP reservada: ${a.ip}` : a.haciendo === 'servidor' ? 'Aplicando los cambios en el MikroTik.' : null,
+  };
+  return PASOS_ALTA.map(([p, titulo], i) => ({ titulo, detalle: detalles[p],
+    estado: i < va ? 'hecho' : i > va ? 'falta' : a.haciendo ? 'haciendo' : 'sigue' }));
 }

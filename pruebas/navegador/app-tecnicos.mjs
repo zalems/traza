@@ -44,6 +44,8 @@ let sesion = true;
 let falla = false;
 let sinSenal = false;
 const [fotos, subidas, escritos] = [[], [], []];
+let altas = { habilitado: false, altas: [], errores: [] };
+let alta = null; // lo que contesta el servidor del contrato 957
 async function pagina(ancho = 390, claro = false) {
   const ctx = await browser.newContext({ viewport: { width: ancho, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, locale: 'es-AR' });
   if (claro) await ctx.addInitScript(() => localStorage.setItem('ftth.tema', 'claro'));
@@ -70,6 +72,15 @@ async function pagina(ancho = 390, claro = false) {
       escritos.push([u.pathname, route.request().postDataJSON()]);
       return json(200, { ok: true });
     }
+    if (u.pathname === '/api/tecnicos/altas') return json(200, altas);
+    if (u.pathname === '/api/tecnicos/alta/onts') return json(200, { onts: [{ serie: 'HWTC11112222', interfaz: '0/15/0' }, { serie: 'HWTC33334444', interfaz: '0/13/2' }] });
+    if (u.pathname === '/api/tecnicos/alta/nap') { escritos.push([u.pathname, route.request().postDataJSON()]); alta.nap = 'NAP-089'; return json(200, { ok: true }); }
+    if (u.pathname === '/api/tecnicos/alta' && metodo === 'POST') {
+      escritos.push([u.pathname, route.request().postDataJSON()]);
+      Object.assign(alta, { haciendo: alta.paso, falla: null });
+      return json(202, { haciendo: alta.paso });
+    }
+    if (u.pathname === '/api/tecnicos/alta') return json(200, alta);
     if (u.pathname === '/api/tecnicos/agenda') return json(200, AGENDA);
     if (u.pathname === '/api/olt/caidas') return json(200, CAIDAS);
     if (u.pathname === '/api/tecnicos/clientes') return json(200, { errores: [], mas: false, clientes: /gomez|391/i.test(u.searchParams.get('q')) ? [ana] : u.searchParams.get('q') === '#392' ? [{ ...luis, telefono: '0341 555555' }] : [] });
@@ -251,6 +262,61 @@ comprobar(/Reclamo 8 cerrado/.test(await t.textContent('main')) && await t.locat
 await t.goto(`${BASE}/app/#ordenes/ya-no/1`);
 await t.waitForSelector('#fotos img');
 comprobar(await t.locator('#trabajo textarea').isHidden(), 'el enlace de Wispro muestra las imágenes de una orden cerrada, sin poder cargar');
+
+// Dar un alta. Quien no la puede dar no la ve.
+comprobar(await t.locator('a[href="#altas"]').count() === 0, 'sin permiso no aparecen las altas');
+altas = { habilitado: true, errores: [], altas: [{ contrato: 957, nombre: 'Ríos Marta', direccion: 'Rivadavia 880', paso: 'ont' }, { contrato: 391, nombre: 'Gómez, Ana', direccion: 'San Martín 101', paso: 'mac' }] };
+alta = { paso: 'ont', faltan: [], haciendo: null, falla: null, ont: null, mac: null, ip: '10.46.0.9', nap: null, naps: [{ id: 'nap89', nombre: 'NAP-089', metros: 42 }, { id: 'nap90', nombre: 'NAP-090', metros: 130 }],
+  cliente: { ...ana, nombre: 'Ríos Marta', contrato: 957, sn: null, ont: null, nap: null, puerto: null } };
+const v = await pagina();
+await v.goto(`${BASE}/app/`);
+await v.waitForSelector('a[href="#altas"]');
+comprobar(/Altas pendientes \(2\)/.test(await v.textContent('main')), 'las altas pendientes, arriba de las órdenes');
+await v.screenshot({ path: `${CAPTURAS}app-altas-inicio.png` });
+await v.locator('a[href="#altas"]').click();
+await v.waitForFunction(() => document.querySelector('h1').textContent === 'Altas');
+comprobar(/Falta autorizar la ONT/.test(await v.textContent('main')) && await v.locator('article').count() === 2, 'cada alta dice qué le falta');
+await v.screenshot({ path: `${CAPTURAS}app-altas.png` });
+await v.locator('a[href="#altas/957"]').click();
+await v.waitForSelector('#alta ol');
+comprobar(await v.locator('#alta li[data-estado=hecho]').count() === 1, 'los datos del contrato ya están');
+await v.click('text=Buscar la ONT');
+await v.waitForSelector('text=HWTC11112222');
+comprobar(await v.locator('#seguir').count() === 0, 'sin elegir la ONT no se puede empezar');
+await v.click('label:has-text("HWTC11112222")');
+await v.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // la relectura no borra lo elegido
+await v.waitForTimeout(400);
+comprobar(await v.locator('#alta input[type=radio]:checked').count() === 1 && await entra(v), 'la ONT elegida queda elegida');
+await v.screenshot({ path: `${CAPTURAS}app-alta-ont.png`, fullPage: true });
+await v.click('#seguir');
+await v.waitForSelector('#alta li[data-estado=haciendo]');
+const pedida = escritos.at(-1);
+comprobar(pedida[0] === '/api/tecnicos/alta' && pedida[1].contrato === 957 && pedida[1].serie === 'HWTC11112222' && pedida[1].interfaz === '0/15/0' && !('mac' in pedida[1]), 'manda la ONT elegida');
+comprobar(await v.locator('#seguir').count() === 0, 'mientras trabaja no se puede tocar otra vez');
+Object.assign(alta, { paso: 'mac', haciendo: 'mac', ont: { serie: 'HWTC11112222', interfaz: '0/15/0', numero: '7' } });
+await v.waitForFunction(() => document.querySelectorAll('#alta li[data-estado=hecho]').length === 2, null, { timeout: 12000 });
+comprobar(!/null|undefined|false|NaN/.test(await v.textContent('#alta')), 'el avance se ve solo');
+await v.screenshot({ path: `${CAPTURAS}app-alta-espera.png`, fullPage: true });
+Object.assign(alta, { haciendo: null, falla: 'Wispro todavía no trajo la MAC de la WAN.' });
+await v.waitForSelector('#mac', { timeout: 12000 });
+comprobar(/todavía no trajo la MAC/.test(await v.textContent('#alta')), 'dice por qué paró');
+await v.fill('#mac', '4827-c5d3');
+await v.click('#seguir');
+comprobar(escritos.at(-1) === pedida && /12/.test(await v.textContent('#aviso-alta')), 'una MAC incompleta no se manda');
+await v.fill('#mac', '4827-c5d3-6fe8');
+await v.screenshot({ path: `${CAPTURAS}app-alta-mac.png`, fullPage: true });
+await v.click('#seguir');
+await v.waitForSelector('#alta li[data-estado=haciendo]');
+comprobar(escritos.at(-1)[1].mac === '4827-c5d3-6fe8', 'la MAC cargada a mano');
+Object.assign(alta, { paso: 'listo', haciendo: null, falla: null, mac: '48:27:C5:D3:6F:E8' });
+await v.waitForFunction(() => /navega/.test(document.querySelector('#alta').textContent), null, { timeout: 12000 });
+comprobar(await v.locator('#alta li[data-estado=hecho]').count() === 4 && await v.locator('#seguir').count() === 0, 'el alta terminada');
+await v.selectOption('#nap', 'nap89');
+await v.click('#guardar-nap');
+await v.waitForFunction(() => /Caja NAP: NAP-089/.test(document.querySelector('#alta').textContent));
+comprobar(escritos.at(-1)[1].nap === 'nap89', 'la caja NAP');
+await v.screenshot({ path: `${CAPTURAS}app-alta-lista.png`, fullPage: true });
+comprobar(!/null|undefined|NaN/.test(await v.textContent('body')), 'sin valores sueltos en el alta');
 await browser.close();
 servidor.close();
 terminar(errores.filter((e) => /app\//.test(e) || !/maplibre|webgl/i.test(e)));

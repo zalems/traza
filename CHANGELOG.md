@@ -1,5 +1,22 @@
 # Cambios
 
+## 0.26.0 · 28/12/2026
+
+Dar un alta desde la app de los técnicos, hasta la IP. Cambian la API y la app. El APK, la base
+y nginx no cambian. Está probado contra un Wispro simulado: falta la primera alta real, y por
+eso **solo la ve quien administra**.
+
+- **Altas pendientes**, arriba de las órdenes: los contratos de Wispro a los que les falta la
+  ONT o la MAC. Cada una dice qué le falta, también si son datos del contrato.
+- **Dar el alta:** se elige la ONT entre las que la OLT ve sin autorizar. El servidor la
+  autoriza, espera que Wispro traiga la MAC de la WAN (o se carga a mano) y actualiza el
+  MikroTik. Sigue aunque se cierre la app, y si algo falla dice qué y se retoma desde ahí.
+- **Caja NAP** del contrato, a elegir entre las más cercanas.
+- No borra contratos ni desautoriza ONT. La API de Wispro no dice si la ONT ya tomó la IP:
+  hay que comprobar que navega. El WiFi todavía se carga como hasta ahora.
+- **Corregido:** el enlace de un reclamo cerrado decía «Wispro no entregó las notas de esta
+  orden».
+
 ## 0.25.0 · 28/12/2026
 
 La app de los técnicos también completa y cierra reclamos. Cambian la API y la app. El APK,

@@ -89,6 +89,12 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
                                        descripción y, en terminar, queda cerrado)
   GET    /api/tecnicos/foto?red=ID&orden=UUID&foto=ID   una imagen (quedan en data/fotos, no en Wispro)
   POST   /api/tecnicos/foto?red=ID&orden=UUID   agrega una (el cuerpo es el JPEG, hasta 1 MB); DELETE la quita
+  GET    /api/tecnicos/altas?red=ID[&refrescar=1]   las altas que falta dar: {habilitado, altas, errores}
+  GET    /api/tecnicos/alta?red=ID&contrato=N   una: {paso (datos|ont|mac|servidor|listo), faltan, haciendo, falla,
+                                         ont, mac, ip, nap, naps, cliente}; por ahora, solo para quien administra
+  GET    /api/tecnicos/alta/onts?red=ID&contrato=N   las ONT sin autorizar que ve la OLT del contrato
+  POST   /api/tecnicos/alta            {red, contrato, serie, interfaz, mac?}: hace lo que falte en segundo plano (202)
+  POST   /api/tecnicos/alta/nap        {red, contrato, nap}: la caja NAP del contrato en Wispro
   GET    /api/tecnicos/clientes?red=ID&q=TEXTO   hasta 30 fichas: por nombre, contrato, dirección, NAP o serie
   POST   /api/integracion/nap/medir    {elemento}: potencia en vivo de las ONTs de la NAP, por Wispro
   POST   /api/integracion/cliente/medir  {elemento}
@@ -3210,6 +3216,34 @@ class Fotos:
             pass
 
 
+# El alta desde la app: autorizar la ONT, esperar la MAC de su WAN (Wispro la trae sola de la OLT, en
+# unos dos minutos) y aplicar los cambios en el MikroTik, que recién ahí reserva la IP del contrato.
+# La API de Wispro no dice si la ONT ya tomó la IP. Mientras se prueba, solo para quien administra.
+
+ALTAS_SOLO_ADMINISTRA = True
+ALTA_CADA = 4  # s entre lecturas
+ALTA_ESPERA_MAC = 300
+ALTA_ESPERA_APLICAR = 240
+ALTA_SIN_CAMBIO = 20  # si el estado del MikroTik no llegó a cambiar en este tiempo, ya había terminado
+ALTA_OLT_ESPERA, ALTA_OLT_TOTAL = 90, 120  # s: autorizar una ONT tarda lo que tarde la OLT
+ALTA_VISIBLE = 7 * 86400  # s que un alta sin terminar queda en la lista
+ALTA_FALTAN = (("ip", "la dirección IP"), ("mikrotik_interface_id", "la interfaz del MikroTik"),
+               ("server_configuration_id", "el servidor"), ("olt_id", "la OLT"), ("plan_id", "el plan"),
+               ("dhcp_enabled", "habilitar DHCP"), ("olt_wan_provisioning", "habilitar el aprovisionamiento de la WAN"))
+
+
+def mac_canonica(valor):
+    """'48:27:C5:D3:6F:E8' de cualquier forma de escribirla; None si no es la de un equipo."""
+    t = re.sub(r"[\s:.-]", "", str(valor or "")).upper()
+    if not re.fullmatch(r"[0-9A-F]{12}", t) or int(t[:2], 16) & 1 or not int(t, 16):
+        return None
+    return ":".join(t[i:i + 2] for i in range(0, 12, 2))
+
+
+def faltan_alta(c: dict) -> list:
+    return ([] if c.get("state") == "enabled" else ["habilitar el contrato"]) + [n for campo, n in ALTA_FALTAN if not c.get(campo)]
+
+
 def buscar_fichas(dw, fichas: FichasTecnicos, texto: str) -> dict:
     """Los contratos que tienen todas las palabras, en cualquier orden y sin tildes."""
     partes = [p for p in re.split(r"[^a-z0-9]+", normalizado(texto)) if p]
@@ -4917,6 +4951,8 @@ class Integraciones:
         self.despertar = threading.Event()  # para que el lector de las OLT no espere a su turno
         self.tras_lectura = None  # (eq, lectura) -> None: lo llama cada lectura directa buena (el detector de cortes)
         self._sinc_candados = {}  # red -> candado de la sincronización (no se borra al releer la configuración)
+        self._altas = {}  # (red, contrato) -> {"haciendo", "falla"}: las altas que se están haciendo
+        self._altas_red = {}  # red -> candado: los cambios del MikroTik se aplican de a un alta
         self._sinc_ultima = {}  # red -> resultado de la última vuelta de la sincronización con Wispro
 
     # --- configuración (se relee sola cuando cambia el archivo)
@@ -5362,13 +5398,19 @@ class Integraciones:
         w = self.wispro(red_id)
         if w is None:
             return out
-        o = r = None
+        o = r = cerrado = None
         try:
             _, _, o, r = self._abierto(red_id, ref, False)
             out["abierta"] = True
         except (ApiError, IntegracionError):
-            pass
-        if r is None:  # (lo que se anota en un reclamo está en su descripción)
+            try:
+                cerrado = next((x for x in w.todo("/help_desk/issues") if x.get("id") == ref), None)
+            except IntegracionError:
+                pass
+        if cerrado is not None:  # lo que se anotó en un reclamo está en su descripción
+            texto = texto_plano(cerrado.get("description"), 20_000)
+            out["notas"] = [{"id": ref, "texto": texto, "cuando": texto_corto(cerrado.get("closed_at"), 40)}] if texto else []
+        elif r is None:
             notas = o.get("feedbacks") if o else None
             if not isinstance(notas, list):
                 try:
@@ -5442,6 +5484,217 @@ class Integraciones:
         if quedo and cuando not in texto_plano(quedo.get("description"), 100_000):
             raise ApiError(HTTPStatus.BAD_GATEWAY, ("El reclamo se cerró, pero" if cerrar else "Wispro contestó que sí, pero")
                            + " no guardó lo escrito. Cargalo desde Wispro.")
+
+    # --- altas
+    def _ruta_altas(self) -> str:
+        return os.path.join(os.path.dirname(os.path.abspath(self.ruta)), "altas.json")
+
+    def _registro_altas(self) -> dict:
+        """Las altas empezadas desde la app: {"RED/CONTRATO": {inicio, usuario, aplicado}}."""
+        try:
+            with open(self._ruta_altas(), encoding="utf-8") as fh:
+                d = json.load(fh)
+            return d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _anotar_alta(self, red_id: int, cid: str, **campos):
+        with self._candado:
+            d = self._registro_altas()
+            d.setdefault(f"{red_id}/{cid}", {}).update(campos)
+            guardar_config(self._ruta_altas(), d)
+
+    @staticmethod
+    def _paso_alta(c: dict, anotada) -> str:
+        if not c.get("ont_id"):
+            return "datos" if faltan_alta(c) else "ont"
+        if not c.get("mac_address"):
+            return "mac"
+        return "servidor" if anotada and anotada.get("aplicado") != mac_canonica(c["mac_address"]) else "listo"
+
+    def altas_tecnicos(self, red_id: int, refrescar: bool) -> dict:
+        """Los contratos a los que les falta la ONT o la MAC, y las altas empezadas acá sin terminar."""
+        out = {"habilitado": True, "altas": [], "errores": []}
+        dw, _ = self._leer(red_id, refrescar, out)
+        registro, ahora = self._registro_altas(), time.time()
+        for c in dw.contratos if dw is not None else []:
+            anotada = registro.get(f"{red_id}/{c.get('id')}")
+            reciente = anotada and ahora - anotada.get("inicio", 0) < ALTA_VISIBLE
+            nueva = c.get("state") == "enabled" and c.get("dhcp_enabled") and not (c.get("ont_id") and c.get("mac_address"))
+            paso = self._paso_alta(c, anotada)
+            if (nueva or reciente) and paso != "listo":
+                d = dw.contrato(c)
+                out["altas"].append({"contrato": d["numero"], "nombre": d["cliente"], "direccion": d["direccion"], "paso": paso})
+        out["altas"].sort(key=lambda a: -(a["contrato"] or 0))
+        return out
+
+    def _contrato_alta(self, red_id: int, numero: int):
+        """(Wispro, los datos guardados, el contrato leído ahora)."""
+        w = self.wispro(red_id)
+        if w is None:
+            raise ApiError(HTTPStatus.CONFLICT, "Esta red no está conectada con Wispro.")
+        for refrescar in (False, True):  # uno recién creado todavía no está en lo guardado
+            dw, _ = self.datos_wispro(red_id, refrescar)
+            hay = dw.por_numero.get(str(numero))
+            if hay:
+                return w, dw, self._releer(w, hay[0]["id"])
+        raise ApiError(HTTPStatus.NOT_FOUND, "No existe ese contrato en Wispro.")
+
+    @staticmethod
+    def _releer(w, cid: str) -> dict:
+        c = w.get(f"/contracts/{cid}").get("data")
+        if not isinstance(c, dict) or c.get("id") != cid:
+            raise IntegracionError("respondió algo inesperado")
+        return c
+
+    def alta_tecnicos(self, red_id: int, numero: int) -> dict:
+        _, dw, c = self._contrato_alta(red_id, numero)
+        with self._candado:
+            marcha = dict(self._altas.get((red_id, c["id"])) or {})
+        d = dw.contrato(c)
+        aca = d["ubicacion"]
+        cerca = sorted((haversine_m(aca, u), texto_corto(n.get("name"), 80) or "", n["id"]) for n in dw.naps
+                       for u in [ubicacion(n.get("latitude"), n.get("longitude"))] if u) if aca else []
+        return {"id": c["id"], "cliente": FichasTecnicos(dw, None).contrato(c), "paso": self._paso_alta(c, self._registro_altas().get(f"{red_id}/{c['id']}")),
+                "faltan": faltan_alta(c), "haciendo": marcha.get("haciendo"), "falla": marcha.get("falla"),
+                "ont": {"serie": texto_corto(c.get("ont_serial_number"), 40), "interfaz": interfaz_pon(c.get("interface_gpon")),
+                        "numero": texto_corto(c.get("ont_number"), 10)} if c.get("ont_id") else None,
+                "mac": mac_canonica(c.get("mac_address")), "ip": texto_corto(c.get("ip"), 60),
+                "nap": texto_corto((dw.naps_por_id.get(c.get("nap_id")) or {}).get("name"), 80),
+                "naps": [{"id": i, "nombre": n, "metros": round(m)} for m, n, i in cerca[:8]]}
+
+    @staticmethod
+    def _onts_sueltas(w, olt_id: str) -> list:
+        """Las que la OLT ve conectadas y sin autorizar, leídas de la OLT. Wispro contesta la lista sola."""
+        estado, d = pedir_json(f"{w.url}/olts/{olt_id}/onts_from_olt?from_redis=false", {"Authorization": w.token}, 35, 38)
+        if isinstance(d, dict):
+            d = d.get("data") if d.get("status") in (None, 200) else None
+        if estado != 200 or not isinstance(d, list):
+            raise IntegracionError("no entregó las ONT sin autorizar", estado)
+        return [{"serie": str(o["serial"]), "interfaz": str(o["interface"])} for o in d
+                if isinstance(o, dict) and o.get("authorized") is False and o.get("serial") and o.get("interface")]
+
+    def onts_alta(self, red_id: int, numero: int) -> dict:
+        w, _, c = self._contrato_alta(red_id, numero)
+        if not c.get("olt_id"):
+            raise ApiError(HTTPStatus.CONFLICT, "Al contrato le falta la OLT en Wispro.")
+        return {"onts": self._onts_sueltas(w, c["olt_id"])}
+
+    def nap_alta(self, red_id: int, numero: int, nap, usuario: str):
+        w, dw, c = self._contrato_alta(red_id, numero)
+        if nap not in dw.naps_por_id:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Esa caja NAP no está en Wispro.")
+        w._pedir(f"{w.url}/contracts/{c['id']}", "PUT", {"nap_id": nap})
+        if self._releer(w, c["id"]).get("nap_id") != nap:
+            raise ApiError(HTTPStatus.BAD_GATEWAY, "Wispro contestó que sí, pero no guardó la caja NAP.")
+        log.info("alta %s de la red %s: caja NAP por %s", numero, red_id, usuario)
+
+    def seguir_alta(self, red_id: int, numero: int, serie, interfaz, mac, usuario: str) -> dict:
+        """Hace lo que falte del alta, en segundo plano, desde el paso en que haya quedado."""
+        w, _, c = self._contrato_alta(red_id, numero)
+        cid = c["id"]
+        paso = self._paso_alta(c, self._registro_altas().get(f"{red_id}/{cid}"))
+        if paso == "listo":
+            raise ApiError(HTTPStatus.CONFLICT, "Este contrato ya tiene su ONT y su MAC.")
+        if faltan_alta(c):
+            raise ApiError(HTTPStatus.CONFLICT, f"Al contrato le falta en Wispro: {', '.join(faltan_alta(c))}.")
+        if paso == "ont" and not (isinstance(serie, str) and re.fullmatch(r"[0-9A-Za-z]{8,32}", serie)
+                                  and isinstance(interfaz, str) and re.fullmatch(r"[0-9/:]{5,20}", interfaz)):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Elegí la ONT.")
+        if mac is not None:
+            mac = mac_canonica(mac)
+            if mac is None:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Esa MAC no es válida: son 12 letras o números, como 48:27:C5:D3:6F:E8.")
+        with self._candado:
+            if (self._altas.get((red_id, cid)) or {}).get("haciendo"):
+                raise ApiError(HTTPStatus.CONFLICT, "Esta alta ya se está haciendo.")
+            marcha = self._altas[(red_id, cid)] = {"haciendo": paso, "falla": None}
+            turno = self._altas_red.setdefault(red_id, threading.Lock())
+        try:
+            self._anotar_alta(red_id, cid, inicio=int(time.time()), usuario=usuario)
+        except OSError:
+            marcha["haciendo"] = None
+            raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "No se pudo anotar el alta en el servidor.") from None
+
+        def hacer():
+            falla = None
+            try:
+                self._hacer_alta(w, red_id, cid, serie, interfaz, mac, marcha, turno)
+            except (IntegracionError, ApiError) as err:
+                falla = str(err) if isinstance(err, ApiError) else f"Wispro {err}."
+            except Exception:  # noqa: BLE001 - que no quede «haciendo» para siempre
+                log.exception("alta %s de la red %s", numero, red_id)
+                falla = "Hubo un error en el servidor."
+            self.olvidar(("wispro", red_id))
+            log.info("alta %s de la red %s por %s: %s", numero, red_id, usuario, falla or "lista")
+            marcha.update(haciendo=None, falla=falla)
+
+        threading.Thread(target=hacer, daemon=True, name=f"alta-{numero}").start()
+        return {"haciendo": paso}
+
+    def _hacer_alta(self, w, red_id: int, cid: str, serie, interfaz, mac, marcha: dict, turno):
+        def parar(texto):
+            raise ApiError(HTTPStatus.CONFLICT, texto)
+
+        c = self._releer(w, cid)
+        if not c.get("ont_id"):
+            if {"serie": serie, "interfaz": interfaz} not in self._onts_sueltas(w, c["olt_id"]):
+                parar("Esa ONT ya no aparece sin autorizar en la OLT. Volvé a buscarla.")
+            pedido = {"ont": {"contract_id": cid, "serial": serie, "interface": interfaz}}
+            try:
+                estado, d = pedir_json(f"{w.url}/olts/{c['olt_id']}/onts/authorize_or_reconfigure", {"Authorization": w.token},
+                                       ALTA_OLT_ESPERA, ALTA_OLT_TOTAL, metodo="POST", cuerpo=pedido)
+                real = d.get("status") if isinstance(d, dict) and isinstance(d.get("status"), int) else estado
+                dicho = texto_corto((d.get("message") or d.get("feedback")) if isinstance(d, dict) else d, 200) or f"respondió {real}"
+            except IntegracionError as err:
+                dicho = str(err)
+            # Lo que vale es cómo quedó el contrato: no se repite aunque haya contestado mal.
+            c = self._releer(w, cid)
+            if not c.get("ont_id"):
+                parar(f"Wispro no autorizó la ONT: {dicho}.")
+        marcha["haciendo"] = "mac"
+        if not c.get("mac_address") and mac:
+            otro = next((x for x in w.todo("/contracts") if x.get("id") != cid and mac_canonica(x.get("mac_address")) == mac), None)
+            if otro:
+                parar(f"Esa MAC ya está en el contrato #{otro.get('public_id')}.")
+            w._pedir(f"{w.url}/contracts/{cid}", "PUT", {"mac_address": mac})
+        fin = time.monotonic() + (30 if mac else ALTA_ESPERA_MAC)
+        while not (c := self._releer(w, cid)).get("mac_address"):
+            if time.monotonic() > fin:
+                parar("Wispro todavía no trajo la MAC de la WAN. Fijate que la ONT esté prendida y probá de nuevo, o cargá la MAC a mano.")
+            time.sleep(ALTA_CADA)
+        marcha["haciendo"] = "servidor"
+        with turno:
+            self._aplicar_mikrotik(w, c["server_configuration_id"], parar)
+        self._anotar_alta(red_id, cid, aplicado=mac_canonica(c["mac_address"]))
+
+    @staticmethod
+    def _aplicar_mikrotik(w, servidor: str, parar):
+        def estado():  # (la respuesta trae también el usuario y la clave del router: no sale de acá)
+            d = w.get(f"/mikrotiks/{servidor}").get("data")
+            return str((d if isinstance(d, dict) else {}).get("apply_changes_state") or "")
+
+        def fallo(e):
+            return re.search(r"fail|error", e, re.I)
+
+        def quieto(e):
+            return e in ("", "succeed") or fallo(e)
+
+        e = estado()
+        if not quieto(e):
+            parar(f"Ya se están aplicando cambios en el MikroTik ({e[:40]}). Esperá un minuto y tocá «Seguir».")
+        w._pedir(f"{w.url}/mikrotiks/{servidor}/apply_changes", "PUT", {})
+        empezo, cambio = time.monotonic(), False
+        while True:
+            time.sleep(ALTA_CADA)
+            e, van = estado(), time.monotonic() - empezo
+            cambio = cambio or not quieto(e)
+            if quieto(e) and (cambio or van > ALTA_SIN_CAMBIO):
+                if fallo(e):
+                    parar("El MikroTik no pudo aplicar los cambios. Tocá «Seguir» para probar de nuevo; si se repite, avisá a la oficina.")
+                return
+            if van > ALTA_ESPERA_APLICAR:
+                parar("El MikroTik todavía está aplicando los cambios. Esperá unos minutos y tocá «Seguir».")
 
     def clientes_tecnicos(self, red_id: int, texto: str) -> dict:
         out = {"configurada": self.estado(red_id), "errores": [], "clientes": [], "mas": False}
@@ -7468,6 +7721,32 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "La imagen es demasiado grande.")
         return self.rfile.read(int(largo))
 
+    def route_altas(self, method: str, path: str, q, user: str):
+        """La app de los técnicos: dar un alta (ONT, MAC y servidores)."""
+        integ = self.integraciones
+        if integ is None:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Las integraciones no están disponibles en este servidor.")
+        data = self.read_json() if method == "POST" else {}
+        red_id = self.red_param(data.get("red") if method == "POST" else q("red"))
+        habilitado = self.administra() or not ALTAS_SOLO_ADMINISTRA
+        if path == "/api/tecnicos/altas" and method == "GET":
+            if not habilitado:
+                return HTTPStatus.OK, {"habilitado": False, "altas": [], "errores": []}
+            return HTTPStatus.OK, integ.altas_tecnicos(red_id, q("refrescar") == "1")
+        if not habilitado:
+            raise ApiError(HTTPStatus.FORBIDDEN, "Las altas desde la app están en prueba: por ahora las hace quien administra.")
+        numero = int_value(data.get("contrato") if method == "POST" else q("contrato"), "contrato")
+        if path == "/api/tecnicos/alta" and method == "GET":
+            return HTTPStatus.OK, integ.alta_tecnicos(red_id, numero)
+        if path == "/api/tecnicos/alta/onts" and method == "GET":
+            return HTTPStatus.OK, integ.onts_alta(red_id, numero)
+        if path == "/api/tecnicos/alta/nap" and method == "POST":
+            integ.nap_alta(red_id, numero, data.get("nap"), user)
+            return HTTPStatus.OK, {"ok": True}
+        if path == "/api/tecnicos/alta" and method == "POST":
+            return HTTPStatus.ACCEPTED, integ.seguir_alta(red_id, numero, data.get("serie"), data.get("interfaz"), data.get("mac"), user)
+        raise ApiError(HTTPStatus.NOT_FOUND, "No existe esa ruta.")
+
     def route_ordenes(self, method: str, path: str, q, user: str):
         """La app de los técnicos: completar una orden con notas e imágenes, y cerrarla."""
         if self.integraciones is None:
@@ -7751,6 +8030,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.route_olt(path, q)
         if path in ("/api/tecnicos/orden", "/api/tecnicos/foto", "/api/tecnicos/nota", "/api/tecnicos/terminar"):
             return self.route_ordenes(method, path, q, user)
+        if path in ("/api/tecnicos/altas", "/api/tecnicos/alta", "/api/tecnicos/alta/onts", "/api/tecnicos/alta/nap"):
+            return self.route_altas(method, path, q, user)
         if path in ("/api/tecnicos/agenda", "/api/tecnicos/clientes") and method == "GET":
             if self.integraciones is None:
                 raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Las integraciones no están disponibles en este servidor.")

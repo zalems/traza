@@ -69,3 +69,15 @@ assert.deepEqual(A.leerRuta('#otra/1'), { seccion: 'ordenes', id: null });
 assert.deepEqual(A.leerRuta('#caidas/%E0%A4%A'), { seccion: 'caidas', id: null });
 assert.deepEqual(A.leerRuta(A.ruta('caidas', '0/1/2:3')), { seccion: 'caidas', id: '0/1/2:3' });
 console.log('app-tecnicos: todo bien');
+
+// El alta: qué está hecho, qué se está haciendo y qué falta.
+const alta = { paso: 'ont', faltan: [], haciendo: null, falla: null, ont: null, mac: null, ip: '10.46.0.9' };
+const pasos = (x) => A.pasosAlta({ ...alta, ...x }).map((p) => p.estado).join();
+assert.equal(pasos({ paso: 'datos', faltan: ['el plan'] }), 'sigue,falta,falta,falta');
+assert.match(A.pasosAlta({ ...alta, paso: 'datos', faltan: ['la OLT', 'el plan'] })[0].detalle, /la OLT, el plan/);
+assert.equal(pasos({}), 'hecho,sigue,falta,falta');
+assert.equal(pasos({ haciendo: 'ont' }), 'hecho,haciendo,falta,falta');
+assert.equal(pasos({ paso: 'mac', haciendo: 'mac' }), 'hecho,hecho,haciendo,falta');
+assert.equal(pasos({ paso: 'servidor', falla: 'x' }), 'hecho,hecho,hecho,sigue');
+assert.equal(pasos({ paso: 'listo' }), 'hecho,hecho,hecho,hecho');
+assert.deepEqual(A.leerRuta('#altas/957'), { seccion: 'altas', id: '957' });
