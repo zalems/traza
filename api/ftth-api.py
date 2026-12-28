@@ -5362,13 +5362,19 @@ class Integraciones:
         w = self.wispro(red_id)
         if w is None:
             return out
-        o = r = None
+        o = r = cerrado = None
         try:
             _, _, o, r = self._abierto(red_id, ref, False)
             out["abierta"] = True
         except (ApiError, IntegracionError):
-            pass
-        if r is None:  # (lo que se anota en un reclamo está en su descripción)
+            try:
+                cerrado = next((x for x in w.todo("/help_desk/issues") if x.get("id") == ref), None)
+            except IntegracionError:
+                pass
+        if cerrado is not None:  # lo que se anotó en un reclamo está en su descripción
+            texto = texto_plano(cerrado.get("description"), 20_000)
+            out["notas"] = [{"id": ref, "texto": texto, "cuando": texto_corto(cerrado.get("closed_at"), 40)}] if texto else []
+        elif r is None:
             notas = o.get("feedbacks") if o else None
             if not isinstance(notas, list):
                 try:

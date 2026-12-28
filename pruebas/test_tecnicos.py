@@ -280,6 +280,15 @@ class CompletarTest(TecnicosTest):
         self.assertEqual((d["notas"], d["errores"]), ([], ["Wispro no entregó las notas de esta orden: se ven en Wispro."]))
         self.assertEqual(pedidos, [{}])  # sin paginar
 
+    def test_ver_un_reclamo_cerrado(self):
+        # El enlace que queda en Wispro se abre después de cerrar: no es una orden, no se piden sus notas.
+        r = self.reclamo_falso(4)
+        r.update(state="closed", closed_at="2026-12-28T11:17:00.000-03:00", description="No anda.\n\n[28/12/2026 11:17] Cambié la ficha")
+        d = self.ver(r["id"])
+        self.assertEqual((d["errores"], d["abierta"]), ([], False))
+        self.assertEqual([n["texto"] for n in d["notas"]], ["No anda.\n\n[28/12/2026 11:17] Cambié la ficha"])
+        self.assertEqual(self.wispro.contar(f"/order/orders/{r['id']}/feedbacks"), 0)
+
     def reclamo_falso(self, n):
         r = next(x for x in RECLAMOS if x["public_id"] == n)
         antes = dict(r)
