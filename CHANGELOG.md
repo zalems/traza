@@ -13,6 +13,9 @@ cambios en la base.
 - **API:** `GET /api/tecnicos/agenda` y `GET /api/tecnicos/clientes`, solo de las redes que
   el usuario puede ver. Wispro se lee a lo sumo una vez por minuto. Si no contesta una de
   las lecturas (órdenes, reclamos o empleados) se muestran las otras y se avisa.
+- **APK de Android** (`android/`): abre `/app/` como una app, sin Gradle ni bibliotecas de
+  terceros (`android/armar.sh`). Lo que cambia en el servidor se ve sin reinstalarlo. No se
+  probó todavía en un teléfono.
 - **Entrada:** sin sesión, `/app/` lleva a la página de entrada y vuelve a la app.
 - `herramientas/muestras-tecnicos.py`: muestra cómo responde Wispro a órdenes, reclamos y
   empleados, sin datos personales. **Falta correrlo:** la referencia de Wispro no trae un

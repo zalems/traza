@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nombre">Técnicos</string>
+    <string name="sin_senal">No se puede llegar a traza. Revisá la señal y probá de nuevo.</string>
+    <string name="probar">Probar de nuevo</string>
+    <string name="sin_programa">Este teléfono no tiene con qué abrir eso.</string>
+    <color name="fondo">#1b2738</color>
+    <style name="Tema" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/fondo</item>
+        <item name="android:statusBarColor">#111a28</item>
+        <item name="android:navigationBarColor">#111a28</item>
+    </style>
+</resources>
