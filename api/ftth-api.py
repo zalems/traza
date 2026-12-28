@@ -3018,7 +3018,8 @@ class DatosAgenda:
                    "las órdenes": [_HILOS_WISPRO.submit(w.todo, "/order/orders", status_eq=e) for e in ORDEN_ABIERTA],
                    "los reclamos": [_HILOS_WISPRO.submit(w.todo, "/help_desk/issues")],
                    "los prospectos": [_HILOS_WISPRO.submit(w.todo, "/sale_desk/prospects")],
-                   "los interesados": [_HILOS_WISPRO.submit(w.todo, "/sale_desk/leads")]}
+                   "los interesados": [_HILOS_WISPRO.submit(w.todo, "/sale_desk/leads")],
+                   "las categorías": [_HILOS_WISPRO.submit(w.todo, "/help_desk/categories")]}
         leido, falla = {}, None
         for nombre, tareas in pedidos.items():
             try:
@@ -3034,6 +3035,7 @@ class DatosAgenda:
         self.ordenes = list(ordenes.values())
         self.reclamos = leido.get("los reclamos", [])
         self.prospectos = {p["id"]: p for p in leido.get("los prospectos", []) if p.get("id")}
+        self.categorias = {c["id"]: c.get("name") for c in leido.get("las categorías", []) if c.get("id")}
         self.interesados = {x["id"]: x for x in leido.get("los interesados", []) if x.get("id")}
 
 
@@ -3072,7 +3074,8 @@ class FichasTecnicos:
         return {"nombre": d["cliente"], "contrato": d["numero"], "estado": d["estado"], "direccion": d["direccion"],
                 "telefono": telefono_de(cli), "ubicacion": d["ubicacion"],
                 "nap": texto_corto((self.dw.naps_por_id.get(d["nap"]) or {}).get("name"), 80), "puerto": d["puerto"],
-                "sn": d["sn"], "ont": self.ont(c.get("id"))}
+                "sn": d["sn"], "ont": self.ont(c.get("id")), "ip": texto_corto(c.get("ip"), 60),
+                "alta": texto_corto(c.get("start_date"), 40), "referencia": texto_corto(c.get("address_additional_data"), 200)}
 
     def buscar(self, *ids):
         """La ficha de lo primero que se reconozca (un contrato o un cliente); None si nada."""
@@ -3118,6 +3121,7 @@ def agenda_json(da: DatosAgenda, fichas: FichasTecnicos) -> dict:
             "id": o.get("id"), "numero": o.get("sequential_id"), "tipo": texto_corto(o.get("kind"), 30),
             "estado": o.get("state"), "inicio": texto_corto(o.get("start_at"), 40), "fin": texto_corto(o.get("end_at"), 40),
             "tecnico_id": o.get("employee_id"), "tecnico": nombres.get(o.get("employee_id")),
+            "creado": texto_corto(o.get("created_at"), 40),
             "descripcion": texto_plano(o.get("description")), "reclamo": r.get("public_id"),
             "cliente": fichas.buscar(o.get("orderable_id"), o.get("ticketable_id"), r.get("contract_id"), r.get("client_id"),
                                      p and p.get("contract_id")) or (ficha_prospecto(p, da.interesados.get(p.get("lead_id")) or {}) if p else None)})
@@ -3125,6 +3129,8 @@ def agenda_json(da: DatosAgenda, fichas: FichasTecnicos) -> dict:
     reclamos = [{
         "id": r.get("id"), "numero": r.get("public_id"), "titulo": texto_plano(r.get("title"), 200),
         "descripcion": texto_plano(r.get("description")), "estado": texto_corto(r.get("state"), 30),
+        "categoria": texto_corto(da.categorias.get(r.get("category_id")), 80), "prioridad": texto_corto(r.get("priority"), 30),
+        "vence": texto_corto(r.get("expires_at"), 40),
         "creado": texto_corto(r.get("created_at"), 40), "tecnico_id": r.get("assignable_id"),
         "tecnico": nombres.get(r.get("assignable_id")), "cliente": fichas.buscar(r.get("contract_id"), r.get("client_id"))}
         for r in da.reclamos if reclamo_abierto(r)]
@@ -7522,7 +7528,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/tecnicos/agenda":
                 return HTTPStatus.OK, self.integraciones.agenda_tecnicos(red_id, q("refrescar") == "1")
             texto = q("q").strip()[:80]
-            if len(re.sub(r"[^a-z0-9]", "", normalizado(texto))) < 2:
+            if len(re.sub(r"[^a-z0-9]", "", normalizado(texto))) < 2 and not re.fullmatch(r"#\d", texto):
                 raise ApiError(HTTPStatus.BAD_REQUEST, "Escribí al menos dos letras o números.")
             return HTTPStatus.OK, self.integraciones.clientes_tecnicos(red_id, texto)
         if path.startswith("/api/olt/equipos"):

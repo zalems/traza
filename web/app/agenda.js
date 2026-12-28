@@ -85,3 +85,49 @@ export function fecha(iso, ahora = Date.now()) {
   if (dia(t) === dia(ahora)) return hora;
   return `${new Intl.DateTimeFormat('es-AR', { timeZone: ZONA, day: 'numeric', month: 'numeric' }).format(t)} ${hora}`;
 }
+
+const PRIORIDADES = { low: 'Baja', medium: 'Media', normal: 'Normal', high: 'Alta', urgent: 'Urgente', critical: 'Crítica' };
+const textoPrioridad = (p) => (Object.hasOwn(PRIORIDADES, p ?? '') ? PRIORIDADES[p] : p);
+
+// Un día sin hora ("2026-12-01"), como está escrito: no se corre por la zona horaria.
+function soloDia(texto) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(texto ?? '');
+  return m ? `${Number(m[3])}/${Number(m[2])}/${m[1]}` : '';
+}
+
+// El detalle de cada cosa: [nombre, valor, clase], solo de lo que está cargado.
+const cargados = (filas) => filas.filter(([, v]) => v !== null && v !== undefined && v !== '');
+
+export function datosOrden(o, ahora = Date.now()) {
+  return cargados([['Tipo', tipoOrden(o.tipo)], ['Estado', textoEstado(o.estado)], ['Técnico', o.tecnico ?? 'Sin asignar'],
+    ['Inicio', fecha(o.inicio, ahora) || 'Sin fecha'], ['Fin', fecha(o.fin, ahora)], ['Cargada', fecha(o.creado, ahora)]]);
+}
+
+export function datosReclamo(r, ahora = Date.now()) {
+  return cargados([['Estado', textoEstado(r.estado)], ['Categoría', r.categoria], ['Prioridad', textoPrioridad(r.prioridad)],
+    ['Técnico', r.tecnico ?? 'Sin asignar'], ['Cargado', fecha(r.creado, ahora)], ['Vence', fecha(r.vence, ahora)]]);
+}
+
+export function datosCliente(c, detalle, ahora = Date.now()) {
+  const s = senal(c.ont, detalle);
+  return cargados([
+    ['Contrato', c.prospecto ? 'Cliente nuevo, todavía sin contrato' : c.contrato ? `#${c.contrato}` : c.contratos > 1 ? `Tiene ${c.contratos}: buscalo en Clientes` : null],
+    ['Servicio', textoEstado(c.estado)], ['Cliente desde', soloDia(c.alta)],
+    ['Teléfono', c.telefono || 'Sin cargar en Wispro'], ['Dirección', c.direccion || 'Sin cargar en Wispro'], ['Referencia', c.referencia],
+    ['Caja NAP', c.nap && (c.puerto ? `${c.nap}, puerto ${c.puerto}` : c.nap)], ['Puerto PON', c.ont?.interfaz], ['ONT', c.sn],
+    s ? ['Señal', s.texto, s.nivel] : ['Señal', null],
+    ['Última lectura', fecha(c.ont?.cuando, ahora)], ['Última caída', fecha(c.ont?.ultima_caida, ahora)], ['IP', c.ip]]);
+}
+
+// La dirección de cada pantalla: #seccion o #seccion/lo-que-se-abrió.
+export const SECCIONES = ['ordenes', 'reclamos', 'clientes', 'caidas'];
+export const ruta = (seccion, id) => `#${seccion}/${encodeURIComponent(id)}`;
+export function leerRuta(hash) {
+  const [seccion, id] = String(hash ?? '').replace(/^#/, '').split(/\/(.*)/s);
+  if (!SECCIONES.includes(seccion)) return { seccion: 'ordenes', id: null };
+  try {
+    return { seccion, id: id ? decodeURIComponent(id) : null };
+  } catch {
+    return { seccion, id: null };
+  }
+}

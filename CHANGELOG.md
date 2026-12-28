@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.23.0 · 28/12/2026
+
+En la app de los técnicos se puede abrir cada cosa. Cambian la API y la app; el APK y la
+base no. Sigue sin escribir nada.
+
+- **Tocar una tarjeta** (orden, reclamo, cliente o caída) la abre con toda su información.
+  «Volver» y el atrás del teléfono llevan a la lista, en el mismo lugar.
+- **Orden y reclamo:** estado, técnico, fechas, categoría, prioridad, vencimiento y
+  descripción, y se pasa de uno al otro.
+- **Cliente:** teléfono, dirección y referencia, caja y puerto, PON, ONT, IP, señal, última
+  lectura y última caída. La caída abierta trae la ficha, con «Llamar» y «Cómo llegar».
+- **API:** la agenda suma `creado`, `categoria`, `prioridad` y `vence`, y la ficha `ip`,
+  `alta` y `referencia`.
+
 ## 0.22.1 · 28/12/2026
 
 La app de los técnicos con el Wispro real. Cambian la API y la app. Sin cambios en la base.
