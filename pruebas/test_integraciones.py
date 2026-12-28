@@ -48,6 +48,7 @@ class Falso:
         self.nombre = nombre
         self.rutas = {}
         self.pedidos = []
+        self.escrituras, self.escritos = {}, []
         self.caido = False
         falso = self
 
@@ -74,6 +75,21 @@ class Falso:
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+
+            def escribir(self):
+                """POST y PATCH: contesta escrituras[(método, ruta)] y anota lo que llegó."""
+                u = urlsplit(self.path)
+                cuerpo = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"null")
+                falso.escritos.append((self.command, u.path, cuerpo))
+                fn = falso.escrituras.get((self.command, u.path))
+                status, body = fn(cuerpo) if fn else (404, {"detail": "Not Found"})
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_POST = do_PATCH = escribir
 
             def log_message(self, *a):
                 pass

@@ -4,6 +4,7 @@
     <string name="sin_senal">No se puede llegar a traza. Revisá la señal y probá de nuevo.</string>
     <string name="probar">Probar de nuevo</string>
     <string name="sin_programa">Este teléfono no tiene con qué abrir eso.</string>
+    <string name="sin_camara">No se pudo abrir la cámara.</string>
     <color name="fondo">#1b2738</color>
     <style name="Tema" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/fondo</item>

@@ -81,6 +81,11 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   GET    /api/tecnicos/agenda?red=ID[&refrescar=1]   para la app de los técnicos: {empleados, ordenes (sin
                                        terminar), reclamos (abiertos)} de Wispro, cada uno con la ficha del
                                        cliente (teléfono, dirección, ubicación, caja, ONT). Solo lectura
+  GET    /api/tecnicos/orden?red=ID&orden=UUID   lo cargado en una orden: {abierta, notas (de Wispro), fotos}
+  POST   /api/tecnicos/nota            {red, orden, texto, tecnico}: agrega una nota a la orden en Wispro
+  POST   /api/tecnicos/terminar        {red, orden, resultado (success|failure), texto, tecnico}: la finaliza en Wispro
+  GET    /api/tecnicos/foto?red=ID&orden=UUID&foto=ID   una imagen (quedan en data/fotos, no en Wispro)
+  POST   /api/tecnicos/foto?red=ID&orden=UUID   agrega una (el cuerpo es el JPEG, hasta 1 MB); DELETE la quita
   GET    /api/tecnicos/clientes?red=ID&q=TEXTO   hasta 30 fichas: por nombre, contrato, dirección, NAP o serie
   POST   /api/integracion/nap/medir    {elemento}: potencia en vivo de las ONTs de la NAP, por Wispro
   POST   /api/integracion/cliente/medir  {elemento}
@@ -3030,6 +3035,7 @@ class DatosAgenda:
         if not leido:
             raise falla
         self.empleados = [e for e in leido.get("los empleados", []) if e.get("id")]
+        self.sin_ordenes = "las órdenes" not in leido
         # (si Wispro ignorara el filtro, vendrían todas y repetidas)
         ordenes = {o.get("id"): o for o in leido.get("las órdenes", []) if o.get("state") in ORDEN_ABIERTA}
         self.ordenes = list(ordenes.values())
@@ -3137,6 +3143,67 @@ def agenda_json(da: DatosAgenda, fichas: FichasTecnicos) -> dict:
     reclamos.sort(key=lambda r: -(momento(r["creado"]) or 0))
     empleados = sorted(({"id": i, "nombre": n} for i, n in nombres.items()), key=lambda e: normalizado(e["nombre"]))
     return {"leido": da.cuando, "empleados": empleados, "ordenes": ordenes, "reclamos": reclamos}
+
+
+# Las imágenes de una orden: Wispro no las recibe, así que quedan en data/fotos/RED/ORDEN/ y la nota
+# de Wispro lleva el enlace. El nombre dice cuándo y quién: 1798459200000-1a2b3c4d-franco.jpg
+
+MAX_FOTO = 1_000_000  # bytes (nginx corta en 1 MB); la app las achica antes de mandarlas
+MAX_FOTOS = 20
+MAX_NOTA = 3000
+FOTO_ID = re.compile(r"(\d{13})-[0-9a-f]{8}-([a-z0-9_.-]{1,64})")
+
+
+class Fotos:
+    def __init__(self, carpeta: str):
+        self.carpeta = carpeta
+
+    def _de(self, red_id: int, orden: str) -> str:
+        if not UUID.fullmatch(orden):  # va en una ruta de archivo
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Orden inválida.")
+        return os.path.join(self.carpeta, str(int(red_id)), orden.lower())
+
+    def _archivo(self, red_id: int, orden: str, foto: str) -> str:
+        if not FOTO_ID.fullmatch(foto):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Imagen inválida.")
+        return os.path.join(self._de(red_id, orden), foto + ".jpg")
+
+    def lista(self, red_id: int, orden: str) -> list:
+        try:
+            nombres = sorted(os.listdir(self._de(red_id, orden)))
+        except FileNotFoundError:
+            return []
+        hay = [FOTO_ID.fullmatch(n[:-4]) for n in nombres if n.endswith(".jpg")]
+        return [{"id": m.group(0), "cuando": iso_de(int(m.group(1)) / 1000), "usuario": m.group(2)} for m in hay if m]
+
+    def guardar(self, red_id: int, orden: str, contenido: bytes, usuario: str) -> dict:
+        if not (contenido.startswith(b"\xff\xd8\xff") and len(contenido) > 100):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Eso no es una imagen JPEG.")
+        if len(self.lista(red_id, orden)) >= MAX_FOTOS:
+            raise ApiError(HTTPStatus.CONFLICT, f"La orden ya tiene {MAX_FOTOS} imágenes.")
+        quien = re.sub(r"[^a-z0-9_.-]", "_", normalizado(usuario))[:64] or "_"
+        foto = f"{int(time.time() * 1000):013d}-{os.urandom(4).hex()}-{quien}"
+        destino = self._archivo(red_id, orden, foto)
+        os.makedirs(os.path.dirname(destino), mode=0o700, exist_ok=True)
+        with open(destino + ".parte", "wb") as fh:
+            fh.write(contenido)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(destino + ".parte", destino)
+        return next(f for f in self.lista(red_id, orden) if f["id"] == foto)
+
+    def leer(self, red_id: int, orden: str, foto: str) -> bytes:
+        try:
+            with open(self._archivo(red_id, orden, foto), "rb") as fh:
+                return fh.read()
+        except FileNotFoundError:
+            raise ApiError(HTTPStatus.NOT_FOUND, "Esa imagen no está.") from None
+
+    def borrar(self, red_id: int, orden: str, foto: str):
+        try:
+            os.remove(self._archivo(red_id, orden, foto))
+        except FileNotFoundError:
+            pass
 
 
 def buscar_fichas(dw, fichas: FichasTecnicos, texto: str) -> dict:
@@ -5268,6 +5335,71 @@ class Integraciones:
             out.update(agenda_json(da, FichasTecnicos(dw, dp)))
         return out
 
+    # --- lo que la app escribe: notas y cierre de una orden
+
+    def _orden_abierta(self, red_id: int, orden: str, fresca: bool):
+        """(Wispro, la agenda, la orden) si es de esta red y sigue abierta; si no, no se escribe nada."""
+        if not isinstance(orden, str) or not UUID.fullmatch(orden):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Orden inválida.")
+        w = self.wispro(red_id)
+        if w is None:
+            raise ApiError(HTTPStatus.CONFLICT, "Esta red no está conectada con Wispro.")
+        da = DatosAgenda(w) if fresca else self._guardado(("tecnicos", red_id), VIVE_AGENDA, lambda: DatosAgenda(w))
+        if da.sin_ordenes:
+            raise IntegracionError("no entregó las órdenes")
+        o = next((o for o in da.ordenes if o.get("id") == orden), None)
+        if o is None:
+            raise ApiError(HTTPStatus.CONFLICT, "Esta orden ya no está abierta en Wispro. Actualizá la lista.")
+        return w, da, o
+
+    def orden_tecnicos(self, red_id: int, orden: str, fotos: Fotos) -> dict:
+        """Lo que ya se cargó en una orden, esté abierta o no."""
+        out = {"errores": [], "notas": [], "fotos": fotos.lista(red_id, orden), "abierta": False}
+        w = self.wispro(red_id)
+        if w is None:
+            return out
+        try:
+            notas = w.todo(f"/order/orders/{orden}/feedbacks")
+            out["notas"] = [{"id": n.get("id"), "texto": texto_plano(n.get("body"), MAX_NOTA + 500),
+                             "cuando": texto_corto(n.get("created_at"), 40)} for n in notas if n.get("body")]
+            out["notas"].sort(key=lambda n: momento(n["cuando"]) or 0)
+        except IntegracionError as err:
+            out["errores"].append(f"Wispro, las notas: {err}.")
+        try:
+            self._orden_abierta(red_id, orden, False)
+            out["abierta"] = True
+        except (ApiError, IntegracionError):
+            pass
+        return out
+
+    def escribir_orden(self, red_id: int, orden: str, texto: str, tecnico, usuario: str, enlace: str, resultado=None):
+        """Una nota en la orden o, con resultado (success o failure), su cierre. Se manda una sola
+        vez: si Wispro no contesta, no se sabe si lo hizo, y repetirlo lo cargaría dos veces."""
+        w, da, o = self._orden_abierta(red_id, orden, fresca=True)
+        nombres = {e["id"]: texto_corto(e.get("name"), 80) or "Sin nombre" for e in da.empleados}
+        firma = next((i for i in (tecnico, o.get("employee_id")) if isinstance(i, str) and i in nombres), None)
+        pie = f"{nombres[firma]}, desde la app (usuario {usuario})" if firma else f"Desde la app (usuario {usuario})"
+        cuerpo = "\n\n".join(x for x in (texto, enlace and f"Imágenes: {enlace}", pie) if x)
+        try:
+            if resultado is None:
+                feedback = {"body": cuerpo}
+                otro = next((k.get("id") for k in w.todo("/order/feedback_kinds")
+                             if re.match(r"otr|other", normalizado(k.get("name") or ""))), None)
+                if otro:
+                    feedback["feedback_kind_id"] = otro
+                w._pedir(f"{w.url}/order/orders/{orden}/feedbacks", "POST", {"feedback": feedback})
+            else:
+                feedback = {"body": cuerpo, **({"creatable_id": firma, "creatable_type": "Employee"} if firma else {})}
+                w._pedir(f"{w.url}/order/orders/{orden}/finalize", "PATCH", {"order": {"result": resultado}, "feedback": feedback})
+        except IntegracionError as err:
+            if err.codigo is None or err.codigo >= 500:
+                raise ApiError(HTTPStatus.BAD_GATEWAY, f"No se sabe si Wispro lo guardó ({err}). Actualizá y fijate antes de repetirlo.") from None
+            raise ApiError(HTTPStatus.BAD_GATEWAY, f"Wispro no lo aceptó: {err}.") from None
+        finally:
+            with self._candado:  # que la lista muestre enseguida lo que quedó
+                self._cache.pop((self._firma, "tecnicos", red_id), None)
+        log.info("orden %s de la red %s: %s por %s", orden, red_id, resultado or "nota", usuario)
+
     def clientes_tecnicos(self, red_id: int, texto: str) -> dict:
         out = {"configurada": self.estado(red_id), "errores": [], "clientes": [], "mas": False}
         dw, dp = self._leer(red_id, False, out)
@@ -7121,9 +7253,9 @@ def caidas_csv(cortes: list) -> bytes:
 
 
 class Archivo:
-    """Una respuesta que no es JSON (el CSV de la bitácora)."""
+    """Una respuesta que no es JSON: un archivo para bajar o, sin nombre, algo para ver (una imagen)."""
 
-    def __init__(self, contenido: bytes, tipo: str, nombre: str):
+    def __init__(self, contenido: bytes, tipo: str, nombre: str = None):
         self.contenido, self.tipo, self.nombre = contenido, tipo, nombre
 
 
@@ -7282,6 +7414,58 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(HTTPStatus.BAD_REQUEST, "Se esperaba un objeto JSON.")
         return data
 
+    def read_foto(self) -> bytes:
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "image/jpeg":
+            raise ApiError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Se esperaba una imagen JPEG.")
+        largo = self.headers.get("Content-Length") or ""
+        if not (largo.isascii() and largo.isdigit()):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Content-Length inválido.")
+        if int(largo) > MAX_FOTO:
+            self.rfile.read(min(int(largo), 4 * MAX_FOTO))  # para que quien la manda llegue a leer la respuesta
+            raise ApiError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "La imagen es demasiado grande.")
+        return self.rfile.read(int(largo))
+
+    def route_ordenes(self, method: str, path: str, q, user: str):
+        """La app de los técnicos: completar una orden con notas e imágenes, y cerrarla."""
+        if self.integraciones is None:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Las integraciones no están disponibles en este servidor.")
+        integ = self.integraciones
+        fotos = Fotos(os.path.join(os.path.dirname(os.path.abspath(self.store.path)), "fotos"))
+        if path in ("/api/tecnicos/orden", "/api/tecnicos/foto"):
+            red_id, orden = self.red_param(q("red")), q("orden")
+            hay = fotos.lista(red_id, orden)  # (comprueba la orden)
+            if path == "/api/tecnicos/orden" and method == "GET":
+                return HTTPStatus.OK, integ.orden_tecnicos(red_id, orden, fotos)
+            if path == "/api/tecnicos/foto" and method == "GET":
+                return HTTPStatus.OK, Archivo(fotos.leer(red_id, orden, q("foto")), "image/jpeg")
+            if path == "/api/tecnicos/foto" and method == "POST":
+                contenido = self.read_foto()
+                integ._orden_abierta(red_id, orden, False)
+                return HTTPStatus.CREATED, {"foto": fotos.guardar(red_id, orden, contenido, user)}
+            if path == "/api/tecnicos/foto" and method == "DELETE":
+                integ._orden_abierta(red_id, orden, False)
+                fotos.borrar(red_id, orden, q("foto"))
+                return HTTPStatus.OK, {"ok": True}
+        elif method == "POST":
+            data = self.read_json()
+            red_id, orden, texto = self.red_param(data.get("red")), data.get("orden"), data.get("texto")
+            if not isinstance(orden, str) or not UUID.fullmatch(orden):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Orden inválida.")
+            if not isinstance(texto, str) or len(texto) > MAX_NOTA:
+                raise ApiError(HTTPStatus.BAD_REQUEST, f"El texto tiene que tener hasta {MAX_NOTA} letras.")
+            hay, texto, resultado = fotos.lista(red_id, orden), texto.strip(), None
+            if path == "/api/tecnicos/terminar":
+                resultado = data.get("resultado")
+                if resultado not in ("success", "failure"):
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Falta decir si se resolvió o no.")
+            if not texto and (resultado or not hay):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Escribí qué se hizo.")
+            host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
+            enlace = f"https://{host}/app/#ordenes/{orden}/{red_id}" if hay and host else ""
+            integ.escribir_orden(red_id, orden, texto, data.get("tecnico"), user, enlace, resultado)
+            return HTTPStatus.OK, {"ok": True}
+        raise ApiError(HTTPStatus.NOT_FOUND, "No existe esa ruta.")
+
     def send_json(self, status: int, payload):
         if isinstance(payload, Archivo):
             body, tipo = payload.contenido, payload.tipo
@@ -7290,7 +7474,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", tipo)
         if isinstance(payload, Archivo):
-            self.send_header("Content-Disposition", f'attachment; filename="{payload.nombre}"')
+            self.send_header("Content-Disposition", f'attachment; filename="{payload.nombre}"' if payload.nombre else "inline")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -7521,6 +7705,8 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/api/olt", "/api/olt/ont", "/api/olt/historia", "/api/olt/trafico", "/api/olt/caidas",
                     "/api/olt/caidas.csv", "/api/olt/cambios") and method == "GET":
             return self.route_olt(path, q)
+        if path in ("/api/tecnicos/orden", "/api/tecnicos/foto", "/api/tecnicos/nota", "/api/tecnicos/terminar"):
+            return self.route_ordenes(method, path, q, user)
         if path in ("/api/tecnicos/agenda", "/api/tecnicos/clientes") and method == "GET":
             if self.integraciones is None:
                 raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Las integraciones no están disponibles en este servidor.")

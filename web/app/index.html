@@ -34,6 +34,38 @@
     </form>
   </header>
   <main id="lista" aria-live="polite"></main>
+  <section id="trabajo" aria-labelledby="titulo-trabajo" hidden>
+    <div class="tarjeta">
+      <h3 id="titulo-trabajo">Completar la orden</h3>
+      <ul id="notas"></ul>
+      <ul id="fotos"></ul>
+      <p id="nada-cargado" class="gris" hidden>No tiene notas ni imágenes.</p>
+      <div id="cargar">
+        <label for="hecho">Qué se hizo</label>
+        <textarea id="hecho" rows="4" maxlength="3000"></textarea>
+        <div class="acciones">
+          <label class="archivo"><input id="sacar" class="oculto" type="file" accept="image/*" capture="environment">Sacar foto</label>
+          <label class="archivo"><input id="elegir" class="oculto" type="file" accept="image/*" multiple>Elegir imágenes</label>
+        </div>
+        <button id="reintentar" type="button" hidden>Reintentar</button>
+        <div id="pasos" class="acciones">
+          <button id="guardar" type="button">Guardar nota</button>
+          <button id="cerrar" type="button" class="primario">Cerrar orden</button>
+        </div>
+        <fieldset id="cierre" hidden>
+          <legend>¿Cómo quedó?</legend>
+          <label><input type="radio" name="resultado" value="success">Se resolvió</label>
+          <label><input type="radio" name="resultado" value="failure">No se pudo resolver</label>
+          <p class="gris">Una vez cerrada, no se puede volver a abrir desde la app.</p>
+          <div class="acciones">
+            <button id="no-cerrar" type="button">Cancelar</button>
+            <button id="confirmar" type="button" class="primario">Confirmar cierre</button>
+          </div>
+        </fieldset>
+      </div>
+      <p id="aviso-trabajo" class="gris" role="status"></p>
+    </div>
+  </section>
   <nav aria-label="Secciones">
     <button type="button" data-ir="ordenes">Órdenes<b></b></button>
     <button type="button" data-ir="reclamos">Reclamos<b></b></button>

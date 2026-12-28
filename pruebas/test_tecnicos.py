@@ -16,7 +16,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_integraciones as base  # noqa: E402
 
-U, TOKEN = base.U, base.TOKEN
+U, TOKEN, api = base.U, base.TOKEN, base.api
 
 EMPLEADOS = [{"id": U(501), "public_id": 1, "name": "Franco Técnico", "phone_mobile": "3476000001"},
              {"id": U(502), "public_id": 2, "name": "Nino Técnico"}]
@@ -221,14 +221,157 @@ class TecnicosTest(base.IntegracionesTest):
         self.assertEqual(self.pedir("POST", "/api/tecnicos/agenda", {"red": otra})[0], 404)
 
 
+JPEG = b"\xff\xd8\xff\xe0" + b"imagen" * 50 + b"\xff\xd9"
+
+
+class CompletarTest(TecnicosTest):
+    """Lo que la app escribe: notas y cierre en Wispro, imágenes en traza."""
+
+    def setUp(self):
+        self.o = U(602)  # la orden 2: pendiente, de Nino, del reclamo 2
+        w = self.wispro
+        w.escritos.clear()
+        self.antes = [dict(x) for x in ORDENES]
+        w.rutas["/order/feedback_kinds"] = lambda q, h: (200, {"status": 200, "data": [
+            {"id": U(811), "name": "Finalizada", "default": True}, {"id": U(812), "name": "Otro", "default": True}]})
+        w.rutas[f"/order/orders/{self.o}/feedbacks"] = lambda q, h: (200, {"status": 200, "data": [
+            {"id": U(821), "body": "<p>Fui y no había nadie</p>", "created_at": "2026-12-28T09:00:00.000-03:00", "feedback_kind_id": U(812)}]})
+        w.escrituras[("POST", f"/order/orders/{self.o}/feedbacks")] = lambda c: (200, {"status": 200, "data": {"id": U(822)}})
+
+        def finalizar(c):
+            next(x for x in ORDENES if x["id"] == self.o)["state"] = "finalized"
+            return 200, {"status": 200, "data": {"id": self.o, "state": "finalized"}}
+
+        w.escrituras[("PATCH", f"/order/orders/{self.o}/finalize")] = finalizar
+        self.r = self.red(f"Completar {self.id()}")
+
+    def tearDown(self):
+        ORDENES[:] = self.antes
+
+    def foto(self, cuerpo=JPEG, orden=None, tipo="image/jpeg", red=None, **cab):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/tecnicos/foto?red={red or self.r}&orden={orden or self.o}", data=cuerpo, method="POST",
+            headers={"Host": "traza.ejemplo", "X-Usuario": "nino", "Content-Type": tipo, **cab})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as res:
+                return res.status, json.loads(res.read())
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read())
+
+    def ver(self, orden=None):
+        return self.ok("GET", f"/api/tecnicos/orden?red={self.r}&orden={orden or self.o}")
+
+    def test_ver_lo_cargado(self):
+        d = self.ver()
+        self.assertEqual((d["errores"], d["abierta"], d["fotos"]), ([], True, []))
+        self.assertEqual(d["notas"], [{"id": U(821), "texto": "Fui y no había nadie", "cuando": "2026-12-28T09:00:00.000-03:00"}])
+        self.assertEqual(self.pedir("GET", f"/api/tecnicos/orden?red={self.r}&orden=../../etc")[0], 400)
+
+    def test_nota(self):
+        self.ok("POST", "/api/tecnicos/nota", {"red": self.r, "orden": self.o, "texto": " Cambié el conector ", "tecnico": U(502)})
+        (metodo, ruta, cuerpo), = self.wispro.escritos
+        self.assertEqual((metodo, ruta), ("POST", f"/order/orders/{self.o}/feedbacks"))
+        self.assertEqual(cuerpo["feedback"]["feedback_kind_id"], U(812))
+        self.assertEqual(cuerpo["feedback"]["body"], "Cambié el conector\n\nNino Técnico, desde la app (usuario ana)")
+        for malo in ({"texto": "  "}, {"texto": "x" * 3001}, {"texto": 5}, {"orden": "x"}):
+            datos = {"red": self.r, "orden": self.o, "texto": "a", **malo}
+            self.assertEqual(self.pedir("POST", "/api/tecnicos/nota", datos)[0], 400, malo)
+        self.assertEqual(len(self.wispro.escritos), 1)
+
+    def test_fotos(self):
+        st, d = self.foto()
+        self.assertEqual(st, 201, d)
+        f, = self.ver()["fotos"]
+        self.assertEqual((f["id"], f["usuario"]), (d["foto"]["id"], "nino"))
+        url = f"/api/tecnicos/foto?red={self.r}&orden={self.o}&foto={f['id']}"
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{url}", headers={"X-Usuario": "ana"})
+        with urllib.request.urlopen(req) as res:
+            self.assertEqual((res.read(), res.headers["Content-Type"], res.headers["Content-Disposition"]), (JPEG, "image/jpeg", "inline"))
+            self.assertEqual(res.headers["X-Content-Type-Options"], "nosniff")
+        # Con una imagen, la nota puede ir sin texto y lleva el enlace.
+        self.ok("POST", "/api/tecnicos/nota", {"red": self.r, "orden": self.o, "texto": ""})
+        self.assertIn(f"https://traza.ejemplo/app/#ordenes/{self.o}/{self.r}", self.wispro.escritos[0][2]["feedback"]["body"])
+        self.ok("DELETE", url)
+        self.assertEqual(self.ver()["fotos"], [])
+        self.assertEqual(self.pedir("GET", url)[0], 404)
+
+    def test_fotos_que_no_van(self):
+        self.assertEqual(self.foto(b"<html>")[0], 400)
+        self.assertEqual(self.foto(tipo="text/html")[0], 415)
+        self.assertEqual(self.foto(JPEG + b"x" * api.MAX_FOTO)[0], 413)
+        self.assertEqual(self.foto(orden=U(604))[0], 409)  # terminada
+        self.assertEqual(self.foto(orden=U(699))[0], 409)  # no existe
+        self.assertEqual(self.foto(orden="..%2F..")[0], 400)
+        self.assertEqual(self.foto(Origin="https://otro.ejemplo")[0], 403)
+        otra = self.red("Fotos ajenas")
+        self.assertEqual(self.foto(red=otra, **{"X-Redes": str(self.r)})[0], 403)
+        for foto in ("..%2Fred.db", "x", ""):
+            self.assertIn(self.pedir("GET", f"/api/tecnicos/foto?red={self.r}&orden={self.o}&foto={foto}")[0], (400, 404))
+        for _ in range(api.MAX_FOTOS):
+            self.assertEqual(self.foto()[0], 201)
+        self.assertEqual(self.foto()[0], 409)
+
+    def test_terminar(self):
+        self.foto()
+        self.ok("GET", f"/api/tecnicos/agenda?red={self.r}")
+        datos = {"red": self.r, "orden": self.o, "texto": "Quedó andando", "tecnico": U(501)}
+        self.assertEqual(self.pedir("POST", "/api/tecnicos/terminar", {**datos, "resultado": "quizas"})[0], 400)
+        self.assertEqual(self.pedir("POST", "/api/tecnicos/terminar", {**datos, "resultado": "success", "texto": ""})[0], 400)
+        self.assertEqual(self.wispro.escritos, [])
+        self.ok("POST", "/api/tecnicos/terminar", {**datos, "resultado": "failure"})
+        (metodo, ruta, c), = self.wispro.escritos
+        self.assertEqual((metodo, ruta), ("PATCH", f"/order/orders/{self.o}/finalize"))
+        self.assertEqual(c["order"], {"result": "failure"})
+        self.assertEqual((c["feedback"]["creatable_id"], c["feedback"]["creatable_type"]), (U(501), "Employee"))
+        self.assertTrue(c["feedback"]["body"].startswith("Quedó andando\n\nImágenes: https://traza.ejemplo/app/#ordenes/"))
+        # Se ve enseguida, sin esperar a que venza lo guardado, y no se puede terminar dos veces.
+        d = self.ok("GET", f"/api/tecnicos/agenda?red={self.r}")
+        self.assertNotIn(2, [o["numero"] for o in d["ordenes"]])
+        self.assertEqual(self.pedir("POST", "/api/tecnicos/terminar", {**datos, "resultado": "success"})[0], 409)
+        self.assertEqual(len(self.wispro.escritos), 1)
+        d = self.ver()  # las imágenes se siguen viendo
+        self.assertEqual((d["abierta"], len(d["fotos"])), (False, 1))
+
+    def test_terminar_firma_el_asignado(self):
+        self.ok("POST", "/api/tecnicos/terminar", {"red": self.r, "orden": self.o, "texto": "Listo", "resultado": "success", "tecnico": U(999)})
+        self.assertEqual(self.wispro.escritos[0][2]["feedback"]["creatable_id"], U(502))
+
+    def test_terminar_sin_respuesta(self):
+        datos = {"red": self.r, "orden": self.o, "texto": "Listo", "resultado": "success"}
+        ruta = ("PATCH", f"/order/orders/{self.o}/finalize")
+        self.wispro.escrituras[ruta] = lambda c: (200, {"status": 422, "errors": {"base": ["no se puede"]}})
+        st, d = self.pedir("POST", "/api/tecnicos/terminar", datos)
+        self.assertEqual(st, 502)
+        self.assertIn("no se puede", d["error"])
+        self.wispro.escrituras[ruta] = lambda c: (504, {})
+        st, d = self.pedir("POST", "/api/tecnicos/terminar", datos)
+        self.assertEqual(st, 502)
+        self.assertIn("No se sabe", d["error"])
+        self.assertEqual(len(self.wispro.escritos), 2)  # una vez cada una: no se reintenta solo
+
+    def test_sin_poder_comprobar_no_escribe(self):
+        antes = self.wispro.rutas["/order/orders"]
+        self.wispro.rutas["/order/orders"] = lambda q, h: (200, {"status": 500, "message": "boom"})
+        try:
+            st, _ = self.pedir("POST", "/api/tecnicos/terminar", {"red": self.r, "orden": self.o, "texto": "Listo", "resultado": "success"})
+        finally:
+            self.wispro.rutas["/order/orders"] = antes
+        self.assertEqual((st, self.wispro.escritos), (502, []))
+
+
 # Lo heredado de la clase base ya corre en test_integraciones.py.
 for _n in dir(base.IntegracionesTest):
     if _n.startswith("test_") and _n not in TecnicosTest.__dict__:
         setattr(TecnicosTest, _n, None)
 
 
+for _n in dir(TecnicosTest):
+    if _n.startswith("test_") and _n not in CompletarTest.__dict__:
+        setattr(CompletarTest, _n, None)
+
+
 def load_tests(loader, tests, pattern):
-    return loader.loadTestsFromTestCase(TecnicosTest)
+    return unittest.TestSuite(loader.loadTestsFromTestCase(c) for c in (TecnicosTest, CompletarTest))
 
 
 if __name__ == "__main__":

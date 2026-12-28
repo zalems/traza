@@ -3,15 +3,18 @@ package ar.com.alvatic.traza.tecnicos;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.view.Gravity;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.GeolocationPermissions;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -24,15 +27,21 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.FileOutputStream;
+import java.io.IOException;
+
 /** La app de los técnicos: abre /app/ de traza. Lo que cambia en el servidor se ve sin reinstalar. */
 public class Principal extends Activity {
     private static final int PEDIDO_UBICACION = 1;
+    private static final int PEDIDO_GALERIA = 2;
+    private static final int PEDIDO_CAMARA = 3;
 
     private WebView web;
     private View sinSenal;
     private boolean fallo;
     private String origenUbicacion;
     private GeolocationPermissions.Callback respuestaUbicacion;
+    private ValueCallback<Uri[]> respuestaArchivos;
 
     @Override
     protected void onCreate(Bundle guardado) {
@@ -120,6 +129,26 @@ public class Principal extends Activity {
     }
 
     private class Permisos extends WebChromeClient {
+        /** «Sacar foto» abre la cámara; «Elegir imágenes», la galería. */
+        @Override
+        public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> respuesta, FileChooserParams pedido) {
+            responderArchivos(null); // si quedó uno sin contestar, la página no podría pedir otro
+            respuestaArchivos = respuesta;
+            try {
+                if (pedido.isCaptureEnabled()) {
+                    abrirCamara();
+                } else {
+                    Intent elegir = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, pedido.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                    startActivityForResult(elegir, PEDIDO_GALERIA);
+                }
+            } catch (ActivityNotFoundException | IOException | SecurityException e) {
+                responderArchivos(null);
+                Toast.makeText(Principal.this, pedido.isCaptureEnabled() ? R.string.sin_camara : R.string.sin_programa, Toast.LENGTH_LONG).show();
+            }
+            return true;
+        }
+
         @Override
         public void onGeolocationPermissionsShowPrompt(String origen, GeolocationPermissions.Callback respuesta) {
             if (Destinos.de(origen) != Destinos.Donde.ADENTRO) {
@@ -133,6 +162,41 @@ public class Principal extends Activity {
                     PEDIDO_UBICACION);
             }
         }
+    }
+
+    private void abrirCamara() throws IOException {
+        try (FileOutputStream vacio = new FileOutputStream(FotoTomada.archivo(this))) {
+            vacio.flush(); // deja el archivo en cero: si la cámara no guarda nada, no se manda la foto anterior
+        }
+        int permiso = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+        Intent camara = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, FotoTomada.DIRECCION).addFlags(permiso);
+        camara.setClipData(ClipData.newRawUri("", FotoTomada.DIRECCION));
+        startActivityForResult(camara, PEDIDO_CAMARA);
+    }
+
+    private void responderArchivos(Uri[] elegidos) {
+        if (respuestaArchivos == null) return;
+        respuestaArchivos.onReceiveValue(elegidos);
+        respuestaArchivos = null;
+    }
+
+    @Override
+    protected void onActivityResult(int pedido, int resultado, Intent datos) {
+        super.onActivityResult(pedido, resultado, datos);
+        if (pedido != PEDIDO_GALERIA && pedido != PEDIDO_CAMARA) return;
+        Uri[] elegidos = null;
+        if (resultado == RESULT_OK && pedido == PEDIDO_CAMARA) {
+            if (FotoTomada.archivo(this).length() > 0) elegidos = new Uri[] {FotoTomada.DIRECCION};
+        } else if (resultado == RESULT_OK && datos != null) {
+            ClipData varios = datos.getClipData();
+            if (varios != null) {
+                elegidos = new Uri[varios.getItemCount()];
+                for (int i = 0; i < elegidos.length; i++) elegidos[i] = varios.getItemAt(i).getUri();
+            } else if (datos.getData() != null) {
+                elegidos = new Uri[] {datos.getData()};
+            }
+        }
+        responderArchivos(elegidos);
     }
 
     @Override
