@@ -1,6 +1,6 @@
 # Cambios
 
-## 0.21.0 · 28/12/2026
+## 0.22.0 · 28/12/2026
 
 La app de los técnicos, primera etapa: consulta desde el teléfono, en `/app/`. No escribe
 nada en Wispro ni en la OLT. Cambian la API, el visor y la configuración de nginx. Sin
