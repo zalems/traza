@@ -357,7 +357,7 @@ state.rev += 1;
   assert.equal(F.nivelLectura(F.lecturaPuerto(s2, placa, 1)), 'caido');
   // Las lecturas en palabras y la placa entera en números.
   F.ponerLecturas(s2, leidas);
-  assert.equal(F.textoLectura(puerto0), '40 ONT, 37 en línea, 3 sin señal (2 sin energía, 1 sin luz) · emite 7,0 dBm · reciben −22,1 dBm (la peor, −27,0)');
+  assert.equal(F.textoLectura(puerto0), '40 ONT, 37 en línea, 3 sin señal (2 sin energía, 1 LOS) · emite 7,0 dBm · reciben −22,1 dBm (la peor, −27,0)');
   assert.equal(F.textoLectura(F.lecturaPuerto(s2, placa, 2)), 'en servicio, sin ONT · emite 5,1 dBm');
   assert.equal(F.textoLectura(F.lecturaPuerto(s2, placa, 3)), 'sin ONT en línea');
   assert.deepEqual([puerto0, F.lecturaPuerto(s2, placa, 2), F.lecturaPuerto(s2, placa, 3), null].map(F.nivelLectura), ['atencion', 'libre', 'apagado', null]);

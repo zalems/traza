@@ -228,6 +228,14 @@ class OltDirectaTest(unittest.TestCase):
                          ("offline", "dying-gasp", -19.6, "#102 Cliente 102"))
         self.assertAlmostEqual(api.momento(caida["ultima_caida"]), cuando, delta=2)
         self.assertEqual(api.tipo_causa(caida["causa"]), "energia")
+        # Una ONT desactivada en la OLT (el corte del sistema viejo): lo dice la causa, aunque la última caída fuera otra.
+        olt.caer("HWTC00000067", causa=2)
+        olt.desactivar("HWTC00000067")
+        cortada = {m["sn"]: m for m in api.medidas_directas(api.leer_huawei(eq, dos, completa=False), "Prueba")}["HWTC00000067"]
+        self.assertEqual((cortada["estado"], cortada["causa"]), ("offline", "desactivada en la OLT (antes: LOSi/LOBi)"))
+        self.assertEqual(api.tipo_causa(cortada["causa"]), "corte")
+        olt.desactivar("HWTC00000067", False)
+        olt.volver("HWTC00000067")
         # Aparece una ONT: aunque la lectura sea rápida, se lee de quién es.
         olt.agregar(5, 999, "#999 Nueva")
         tres = api.leer_huawei(eq, dos, completa=False)
@@ -762,7 +770,7 @@ class OltDirectaTest(unittest.TestCase):
         (pon,) = de_carta["placas"]
         self.assertEqual((pon["placa"], pon["slot"], pon["nombre"], pon["desde"], len(pon["puertos"])), ("0/18", 18, "H901GPHF", 0, 16))
         self.assertEqual(pon["puertos"][0], {"n": 0, "interfaz": "0/18/0", "estado": "up", "entra": 9500000.0, "sale": 172000000.0,
-                                             "onts": 1, "en_linea": 1, "fibra": 0, "energia": 0, "otras": 0, "criticas": 0,
+                                             "onts": 1, "en_linea": 1, "fibra": 0, "energia": 0, "cortadas": 0, "otras": 0, "criticas": 0,
                                              "rx_prom": -21.3, "rx_min": -21.3, "ultima_caida": None, "nivel": "bien"})
         self.assertEqual(pon["puertos"][5], {"n": 5, "interfaz": "0/18/5", "estado": None})  # sin ONT ni lectura del puerto
         # Se le carga la conexión a esa OLT: sus ONT siguen saliendo del panel y de la OLT se lee lo que el panel no da.

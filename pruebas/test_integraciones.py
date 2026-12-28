@@ -1247,7 +1247,19 @@ class IntegracionesTest(unittest.TestCase):
         ahora = time.time()
         hace = lambda s: api.iso_de(ahora - s)  # noqa: E731
         self.assertEqual([api.tipo_causa(x) for x in ("LOS", "LOSi/LOBi", "dying-gasp", "Dying Gasp", "LOFi", "deactivated", None)],
-                         ["fibra", "fibra", "energia", "energia", "fibra", "otra", "otra"])
+                         ["fibra", "fibra", "energia", "energia", "fibra", "corte", "otra"])
+        # Cortada: la desactivaron en la OLT (así cortaba el sistema viejo). La que desactivó la OLT sola
+        # (por un anillo o un ataque de broadcast) o un intento fallido no es un corte.
+        self.assertEqual([api.tipo_causa(x) for x in ("deactive ONT success", "desactivada en la OLT", "deactive ONT fails",
+                                                      "deactived ONT due to the ring", "deactived ONT due to broadcast attack",
+                                                      "reset ONT", "re-register ONT", "causa 99")],
+                         ["corte", "corte", "otra", "otra", "otra", "otra", "otra", "otra"])
+        # Los resúmenes cuentan las cortadas aparte.
+        cortadas = [f(90, "0/3/0", "offline", causa="deactive ONT success"), f(91, "0/3/0", "offline", causa="LOS"), f(92, "0/3/0")]
+        self.assertEqual({k: api.resumen_pon(cortadas)[0][k] for k in ("fibra", "energia", "cortadas", "otras")},
+                         {"fibra": 1, "energia": 0, "cortadas": 1, "otras": 0})
+        self.assertEqual({k: api.resumen_onts(cortadas)[k] for k in ("fibra", "cortadas", "otras")},
+                         {"fibra": 1, "cortadas": 1, "otras": 0})
         self.assertEqual([api.nivel_ont({"estado": "online", "rx": rx}, api.UMBRALES) for rx in (-20, -25, -27.9, -28, -5, None)],
                          ["bien", "atencion", "atencion", "critica", "alta", "sin-dato"])
         onts = [
@@ -1279,12 +1291,12 @@ class IntegracionesTest(unittest.TestCase):
         self.assertEqual(sorted(por_tipo), ["caida-grupal", "caja-caida", "pon-caido", "senal-critica"])
         caido = por_tipo["pon-caido"][0]
         self.assertEqual((caido["interfaz"], caido["cantidad"], caido["motivo"], caido["onts"]), ("0/1/1", 2, "fibra", [11, 12]))
-        self.assertIn("ninguna de sus 2 ONT está en línea (sin luz", caido["texto"])
+        self.assertIn("ninguna de sus 2 ONT está en línea (LOS", caido["texto"])
         grupales = {n["interfaz"]: n for n in por_tipo["caida-grupal"]}
         self.assertEqual(set(grupales), {"0/1/2", "0/1/3"})
         g = grupales["0/1/2"]
         self.assertEqual((g["cantidad"], g["motivo"], g["caja"], g["nivel"], g["clientes"]), (4, "fibra", 72, "grave", [923, 922, 921, 920]))
-        self.assertEqual(g["texto"], "PON 0/1/2: 4 ONT cayeron juntas (sin luz: corte de fibra) · son de NAP-72 (la caja entera)")
+        self.assertEqual(g["texto"], "PON 0/1/2: 4 ONT cayeron juntas (LOS: corte de fibra) · son de NAP-72 (la caja entera)")
         self.assertEqual((grupales["0/1/3"]["motivo"], grupales["0/1/3"]["nivel"], grupales["0/1/3"].get("caja")), ("energia", "atencion", None))
         # La caja del PON caído y la que cayó junta ya se nombraron: queda la que cayó a destiempo.
         self.assertEqual([(n["caja"], n["cantidad"]) for n in por_tipo["caja-caida"]], [(74, 2)])
