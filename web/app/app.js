@@ -127,8 +127,22 @@ function altasPendientes() {
   return n ? el('article', {}, el('h3', {}, el('a', { class: 'abrir', href: '#altas' }, `Altas pendientes (${n})`)),
     el('p', { class: 'ver', 'aria-hidden': 'true' }, 'Ver las altas')) : null;
 }
-const daAlta = (c) => c?.contrato && estado.altas?.habilitado && estado.altas.altas.some((a) => a.contrato === c.contrato)
-  ? enlace('altas', c.contrato, 'Dar el alta') : null;
+// De la orden al alta: si ya está dada se puede volver igual (la caja NAP, el WiFi).
+function alAlta({ tipo, cliente: c }) {
+  if (!estado.altas?.habilitado || !c) return null;
+  if (c.prospecto) return tipo === 'installation' ? el('p', { class: 'aviso' }, 'Para dar el alta falta cargar el cliente y el contrato en Wispro. Cuando estén, aparece en «Altas pendientes».') : null;
+  if (!c.contrato) return null;
+  if (estado.altas.altas.some((a) => a.contrato === c.contrato)) return enlace('altas', c.contrato, 'Dar el alta');
+  return tipo === 'installation' ? enlace('altas', c.contrato, 'Ver el alta y el WiFi') : null;
+}
+// Y del alta terminada a su orden, para completarla y cerrarla.
+function dibujarCierre() {
+  const { seccion, id, conOnt, agenda } = estado;
+  const o = seccion === 'altas' && conOnt !== null && conOnt === Number(id)
+    && agenda?.ordenes.find((x) => x.tipo === 'installation' && x.cliente?.contrato === conOnt);
+  $('su-orden').hidden = !o;
+  $('su-orden').replaceChildren(...(o ? [enlace('ordenes', o.id, `Completar y cerrar la orden ${o.numero ?? ''}`.trim())] : []));
+}
 
 function tarjetaCaida(c) {
   return el('article', {},
@@ -192,7 +206,7 @@ function detalle() {
     const o = ordenes.find((x) => String(x.id) === id);
     if (!o) return [vacio('Esta orden ya no está entre las pendientes.')];
     const r = o.reclamo && reclamos.find((x) => x.numero === o.reclamo);
-    return [fichaCliente(o.cliente), daAlta(o.cliente), texto(o.descripcion),
+    return [fichaCliente(o.cliente), alAlta(o), texto(o.descripcion),
       ficha('Orden', datosOrden(o), r ? enlace('reclamos', r.id, `Ver el reclamo ${r.numero}`) : o.reclamo && el('p', { class: 'gris' }, `Del reclamo ${o.reclamo}`))];
   }
   const r = reclamos.find((x) => String(x.id) === id);
@@ -268,7 +282,7 @@ const mostrarTrabajo = armarTrabajo({
   alAnotar: () => cargar(true),
 });
 const mostrarAlta = armarAlta({ pedir: leer, el, fichaCliente, alCambiar: () => cargar(),
-  alVer: (contrato, paso) => { estado.conOnt = paso === 'listo' ? contrato : null; mostrarWifi(loDelWifi()); } });
+  alVer: (contrato, paso) => { estado.conOnt = paso === 'listo' ? contrato : null; mostrarWifi(loDelWifi()); dibujarCierre(); } });
 const mostrarWifi = armarWifi({ pedir: leer, el });
 const loDelAlta = () => (estado.seccion === 'altas' && /^\d{1,9}$/.test(estado.id ?? '') && estado.red !== null ? { red: estado.red, contrato: Number(estado.id) } : null);
 // El WiFi se cambia al terminar un alta y desde la ficha de un cliente, para quien da las altas.
@@ -304,6 +318,7 @@ function dibujar() {
   mostrarTrabajo(loAbierto());
   mostrarAlta(loDelAlta());
   mostrarWifi(loDelWifi());
+  dibujarCierre();
   $('lista').replaceChildren(...(estado.mensaje && !abierto ? [el('p', { class: 'aviso bueno', role: 'status' }, estado.mensaje)] : []), ...avisos(), ...(abierto ? detalle() : cuerpo()).filter(Boolean));
 }
 

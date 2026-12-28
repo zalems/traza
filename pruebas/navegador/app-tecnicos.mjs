@@ -275,8 +275,15 @@ comprobar(await t.locator('a[href="#altas"]').count() === 0, 'sin permiso no apa
 altas = { habilitado: true, errores: [], altas: [{ contrato: 957, nombre: 'Ríos Marta', direccion: 'Rivadavia 880', paso: 'ont' }, { contrato: 391, nombre: 'Gómez, Ana', direccion: 'San Martín 101', paso: 'mac' }] };
 alta = { paso: 'ont', faltan: [], haciendo: null, falla: null, ont: null, mac: null, ip: '10.46.0.9', nap: null, naps: [{ id: 'nap89', nombre: 'NAP-089', metros: 42 }, { id: 'nap90', nombre: 'NAP-090', metros: 130 }],
   cliente: { ...ana, nombre: 'Ríos Marta', contrato: 957, sn: null, ont: null, nap: null, puerto: null } };
+AGENDA.ordenes.push(orden(9, { tipo: 'installation', cliente: alta.cliente }));
 const v = await pagina();
-await v.goto(`${BASE}/app/`);
+await v.goto(`${BASE}/app/#ordenes/o3`);
+await v.waitForFunction(() => /cargar el cliente y el contrato en Wispro/.test(document.querySelector('main').textContent));
+comprobar(true, 'la orden de un interesado sin contrato dice qué falta para el alta');
+await v.goto(`${BASE}/app/#ordenes/o9`);
+await v.waitForSelector('a[href="#altas/957"]');
+comprobar(/Dar el alta/.test(await v.textContent('a[href="#altas/957"]')), 'de la orden se llega al alta');
+await v.goto(`${BASE}/app/#ordenes`);
 await v.waitForSelector('a[href="#altas"]');
 comprobar(/Altas pendientes \(2\)/.test(await v.textContent('main')), 'las altas pendientes, arriba de las órdenes');
 await v.screenshot({ path: `${CAPTURAS}app-altas-inicio.png` });
@@ -299,7 +306,7 @@ await v.click('#seguir');
 await v.waitForSelector('#alta li[data-estado=haciendo]');
 const pedida = escritos.at(-1);
 comprobar(pedida[0] === '/api/tecnicos/alta' && pedida[1].contrato === 957 && pedida[1].serie === 'HWTC11112222' && pedida[1].interfaz === '0/15/0' && !('mac' in pedida[1]), 'manda la ONT elegida');
-comprobar(await v.locator('#seguir').count() === 0, 'mientras trabaja no se puede tocar otra vez');
+comprobar(await v.locator('#seguir').count() === 0 && await v.locator('#su-orden a').count() === 0, 'mientras trabaja no se puede tocar otra vez ni cerrar la orden');
 Object.assign(alta, { paso: 'mac', haciendo: 'mac', ont: { serie: 'HWTC11112222', interfaz: '0/15/0', numero: '7' } });
 await v.waitForFunction(() => document.querySelectorAll('#alta li[data-estado=hecho]').length === 2, null, { timeout: 12000 });
 comprobar(!/null|undefined|false|NaN/.test(await v.textContent('#alta')), 'el avance se ve solo');
@@ -351,6 +358,13 @@ wifi = { ...wifi, haciendo: false, confirmado: true, redes: wifi.redes.map((r) =
 await v.waitForFunction(() => /ya tiene el WiFi nuevo/.test(document.querySelector('#wifi').textContent), null, { timeout: 12000 });
 comprobar(!/Clave1234/.test(await v.content()) && !(await v.evaluate(() => JSON.stringify({ ...localStorage }))).includes('Clave1234'), 'la clave no queda en la pantalla ni en el teléfono');
 await v.screenshot({ path: `${CAPTURAS}app-wifi-listo.png`, fullPage: true });
+// De ahí a cerrar la orden, y de la orden otra vez al alta aunque ya no esté pendiente.
+altas = { ...altas, altas: altas.altas.filter((a) => a.contrato !== 957) };
+await v.click('#actualizar');
+await v.click('#su-orden a[href="#ordenes/o9"]');
+await v.waitForFunction(() => /Ver el alta y el WiFi/.test(document.querySelector('a[href="#altas/957"]')?.textContent ?? ''));
+comprobar(await v.isVisible('#trabajo') && !(await v.isVisible('#su-orden')), 'terminada el alta se pasa a cerrar la orden, y se puede volver');
+await v.screenshot({ path: `${CAPTURAS}app-alta-orden.png`, fullPage: true });
 await v.goto(`${BASE}/app/#clientes/391`);
 await v.waitForSelector('#wifi-nombre');
 comprobar(await v.locator('#wifi .aviso').count() === 0, 'también desde la ficha del cliente, sin avisos de antes');

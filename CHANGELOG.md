@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.27.2 · 28/12/2026
+
+- **Una instalación, de punta a punta:** de la orden se pasa al alta, de ahí al WiFi y, al terminar,
+  de vuelta a la orden para completarla y cerrarla. Antes, con el alta dada, la orden ya no llevaba a ella.
+- La orden de un interesado sin contrato dice qué falta cargar en Wispro para poder dar el alta.
+
+Cambia solo la app. La API, el APK, la base y nginx no cambian.
+
 ## 0.27.1 · 28/12/2026
 
 - **WiFi en más modelos de ONT.** En los IC405WSG, HG8245W5, HG8245W5-6T, HG8245H5 y HG8546M el ACS
