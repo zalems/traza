@@ -24,12 +24,14 @@ const ana = { nombre: 'Gómez, Ana', contrato: 391, estado: 'enabled', direccion
   ubicacion: [-61.15, -32.85], nap: 'NAP-012', puerto: 3, sn: 'HWTC90BCF28A', ont: { nivel: 'bien', rx: -21.3, interfaz: '0/15/0' } };
 const luis = { nombre: 'Pereyra Luis', contrato: 392, estado: 'enabled', direccion: 'Belgrano 523', telefono: null, ubicacion: null,
   nap: 'NAP-044', puerto: null, sn: null, ont: { nivel: 'caida', rx: null, motivo: 'energia', interfaz: '0/13/2' } };
+const carla = { prospecto: true, nombre: 'Suárez Carla', contrato: null, estado: null, direccion: null, telefono: '3476 400111',
+  ubicacion: [-61.16, -32.86], nap: null, puerto: null, sn: null, ont: null };
 const orden = (n, extra) => ({ id: `o${n}`, numero: n, tipo: 'technical', estado: 'pending', inicio: enHoras(0), fin: null,
   tecnico_id: 'f', tecnico: 'Franco', descripcion: `Orden ${n}`, reclamo: null, cliente: null, ...extra });
 const AGENDA = { configurada: { wispro: true, panel: true }, errores: [], leido: enHoras(0),
   empleados: [{ id: 'f', nombre: 'Franco' }, { id: 'n', nombre: 'Nino' }],
   ordenes: [orden(1, { tipo: 'installation', cliente: ana }), orden(2, { tecnico_id: 'n', tecnico: 'Nino', cliente: luis, reclamo: 7 }),
-    orden(3, { inicio: null, tipo: 'resignation' })],
+    orden(3, { inicio: null, tipo: 'installation', cliente: carla })],
   reclamos: [{ id: 'r7', numero: 7, titulo: 'Sin <b>internet</b>', descripcion: '<img src=x onerror="window.roto=1">', estado: 'assigned',
     creado: enHoras(-20), tecnico_id: 'n', tecnico: 'Nino', cliente: luis }] };
 const CAIDAS = { errores: [], cuentas: { ahora: 1 }, ahora: [{ sn: 'S1', motivo: 'fibra', inicio: enHoras(-2), nombre: 'Pereyra Luis',
@@ -70,6 +72,7 @@ comprobar((await page.locator('h2').allTextContents()).join() === 'Hoy (2),Sin f
 comprobar(await page.locator('a[href="tel:+5493476123456"]').count() === 1, 'llamar al cliente');
 comprobar(await page.locator('a[href="https://wa.me/5493476123456"]').count() === 1, 'WhatsApp de ese cliente');
 comprobar(await page.locator('a[href*="destination=-32.85,-61.15"]').count() === 1, 'cómo llegar');
+comprobar(/Suárez Carla.*Cliente nuevo, todavía sin contrato/.test(await page.locator('article').last().textContent()), 'el alta muestra al interesado');
 comprobar(!/null|undefined|false|NaN/.test(await page.textContent('main')), 'sin valores sueltos en las tarjetas');
 comprobar(await entra(page), 'entra en 390 px');
 await page.screenshot({ path: `${CAPTURAS}app-ordenes.png` });

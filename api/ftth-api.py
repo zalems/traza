@@ -2979,8 +2979,9 @@ class DatosWispro:
 
 
 # ------------------------------------------------- la app de los técnicos
-# Las órdenes y los reclamos de Wispro, solo para mirar. La referencia de Wispro no muestra una
-# respuesta real de /order/orders: lo que falte o venga distinto queda en None y no voltea la lista.
+# Las órdenes y los reclamos de Wispro, solo para mirar. La orden de un alta apunta a un prospecto
+# (/sale_desk/prospects) y su nombre y teléfono están en el interesado (/sale_desk/leads, por lead_id).
+# Lo que falte o venga distinto queda en None y no voltea la lista.
 
 VIVE_AGENDA = 60  # s
 MAX_FICHAS = 30
@@ -3016,7 +3017,8 @@ class DatosAgenda:
         pedidos = {"los empleados": [_HILOS_WISPRO.submit(w.todo, "/employees")],
                    "las órdenes": [_HILOS_WISPRO.submit(w.todo, "/order/orders", status_eq=e) for e in ORDEN_ABIERTA],
                    "los reclamos": [_HILOS_WISPRO.submit(w.todo, "/help_desk/issues")],
-                   "los prospectos": [_HILOS_WISPRO.submit(w.todo, "/sale_desk/prospects")]}
+                   "los prospectos": [_HILOS_WISPRO.submit(w.todo, "/sale_desk/prospects")],
+                   "los interesados": [_HILOS_WISPRO.submit(w.todo, "/sale_desk/leads")]}
         leido, falla = {}, None
         for nombre, tareas in pedidos.items():
             try:
@@ -3032,6 +3034,7 @@ class DatosAgenda:
         self.ordenes = list(ordenes.values())
         self.reclamos = leido.get("los reclamos", [])
         self.prospectos = {p["id"]: p for p in leido.get("los prospectos", []) if p.get("id")}
+        self.interesados = {x["id"]: x for x in leido.get("los interesados", []) if x.get("id")}
 
 
 def reclamo_abierto(r: dict) -> bool:
@@ -3094,13 +3097,13 @@ class FichasTecnicos:
         return None
 
 
-def ficha_prospecto(p: dict) -> dict:
+def ficha_prospecto(p: dict, interesado: dict) -> dict:
     """La ficha de quien todavía no tiene contrato: la orden de un alta apunta al prospecto."""
     g = p.get("gps_point") if isinstance(p.get("gps_point"), dict) else {}
     calle = " ".join(str(x).strip() for x in (g.get("street"), g.get("number")) if x not in (None, ""))
     lugar = ", ".join(x for x in (calle, str(g.get("city") or "").strip()) if x)
-    return {"prospecto": True, "nombre": None, "contrato": None, "estado": None, "direccion": texto_corto(lugar, 200),
-            "telefono": None, "ubicacion": ubicacion(g.get("latitude"), g.get("longitude")), "nap": None, "puerto": None,
+    return {"prospecto": True, "nombre": texto_corto(interesado.get("name"), 120), "contrato": None, "estado": None, "direccion": texto_corto(lugar, 200),
+            "telefono": telefono_de(interesado), "ubicacion": ubicacion(g.get("latitude"), g.get("longitude")), "nap": None, "puerto": None,
             "sn": None, "ont": None}
 
 
@@ -3117,7 +3120,7 @@ def agenda_json(da: DatosAgenda, fichas: FichasTecnicos) -> dict:
             "tecnico_id": o.get("employee_id"), "tecnico": nombres.get(o.get("employee_id")),
             "descripcion": texto_plano(o.get("description")), "reclamo": r.get("public_id"),
             "cliente": fichas.buscar(o.get("orderable_id"), o.get("ticketable_id"), r.get("contract_id"), r.get("client_id"),
-                                     p and p.get("contract_id")) or (ficha_prospecto(p) if p else None)})
+                                     p and p.get("contract_id")) or (ficha_prospecto(p, da.interesados.get(p.get("lead_id")) or {}) if p else None)})
     ordenes.sort(key=lambda o: (momento(o["inicio"]) is None, momento(o["inicio"]) or 0, str(o["numero"])))
     reclamos = [{
         "id": r.get("id"), "numero": r.get("public_id"), "titulo": texto_plano(r.get("title"), 200),

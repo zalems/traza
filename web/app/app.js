@@ -58,6 +58,7 @@ function datosCliente(c) {
   if (!c) return [el('p', { class: 'gris' }, 'Sin cliente vinculado en Wispro.')];
   const s = senal(c.ont, detalleCaida);
   return [
+    c.prospecto && el('p', { class: 'gris' }, 'Cliente nuevo, todavía sin contrato'),
     c.direccion && el('p', {}, c.direccion),
     el('p', { class: 'gris' }, linea([c.nap, c.puerto && `puerto ${c.puerto}`, c.ont?.interfaz && `PON ${c.ont.interfaz}`,
       c.contratos > 1 && `tiene ${c.contratos} contratos: buscalo en Clientes`])),
