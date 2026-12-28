@@ -729,6 +729,18 @@ src.close()' "$ROOT/data/$db.db" "$tmp/$db.db"
 done
 cp -p "$ROOT/config/config.local.js" "$dest/" 2>/dev/null || true
 [[ ! -f "$ROOT/data/integraciones.json" ]] || install -m 0600 -o root -g root "$ROOT/data/integraciones.json" "$dest/"
+# Las imágenes de las órdenes no cambian: van a una sola carpeta, solo las nuevas (no se
+# repiten en cada copia, y las que se quitan en la app siguen ahí).
+if [[ -d "$ROOT/data/fotos" ]]; then
+  mkdir -p "$base/fotos"
+  chmod 0700 "$base/fotos"
+  (cd "$ROOT/data/fotos" && find . -type f -name '*.jpg' -print0) | while IFS= read -r -d '' foto; do
+    [[ -e "$base/fotos/$foto" ]] && continue
+    mkdir -p "$base/fotos/$(dirname "$foto")"
+    install -m 0600 -o root -g root "$ROOT/data/fotos/$foto" "$base/fotos/$foto"
+  done
+  echo "Imágenes de las órdenes en $base/fotos"
+fi
 echo "Respaldo en $dest:"
 ls -l "$dest"
 # Las copias diarias se llaman AAAAMMDD-HHMMSS: por nombre, de la más nueva a la

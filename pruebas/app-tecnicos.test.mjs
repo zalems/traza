@@ -60,6 +60,10 @@ assert.deepEqual(A.datosReclamo({ estado: 'assigned', categoria: 'Soporte', prio
 
 // La dirección de cada pantalla: la sección y, si se abrió algo, qué.
 assert.deepEqual(A.leerRuta('#ordenes/o1'), { seccion: 'ordenes', id: 'o1' });
+assert.deepEqual(A.leerRuta('#ordenes/o1/2'), { seccion: 'ordenes', id: 'o1', red: 2 }); // el enlace que va en la nota de Wispro
+assert.deepEqual(A.medidas(4000, 3000, 1600), [1600, 1200]);
+assert.deepEqual(A.medidas(3000, 4000, 1600), [1200, 1600]);
+assert.deepEqual(A.medidas(800, 600, 1600), [800, 600]); // no se agranda
 assert.deepEqual(A.leerRuta(''), { seccion: 'ordenes', id: null });
 assert.deepEqual(A.leerRuta('#otra/1'), { seccion: 'ordenes', id: null });
 assert.deepEqual(A.leerRuta('#caidas/%E0%A4%A'), { seccion: 'caidas', id: null });

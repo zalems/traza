@@ -1,9 +1,10 @@
 // La app de los técnicos: órdenes, reclamos, clientes y caídas, para mirar desde el teléfono.
-// No escribe nada: lee /api/tecnicos/… y /api/olt/caidas.
+// Lee /api/tecnicos/… y /api/olt/caidas; lo único que escribe es lo de una orden (trabajo.js).
 import { duracion, filtrar, ordenar } from '../js/caidas.js';
 import { detalleCaida } from '../js/causas.js';
 import { comoLlegar, datosCliente as filasCliente, datosOrden, datosReclamo, deTecnico, fecha, leerRuta, porDia, ruta, senal, telefono,
   textoEstado, tipoOrden, whatsapp } from './agenda.js';
+import { armarTrabajo } from './trabajo.js';
 
 const $ = (id) => document.getElementById(id);
 const TITULOS = { ordenes: 'Órdenes', reclamos: 'Reclamos', clientes: 'Clientes', caidas: 'Caídas' };
@@ -13,18 +14,20 @@ const LIMITE_MS = 45000;
 const guardado = (k) => { try { return localStorage.getItem(`tecnicos.${k}`) ?? ''; } catch { return ''; } };
 const guardar = (k, v) => { try { localStorage.setItem(`tecnicos.${k}`, v); } catch { /* sin almacenamiento */ } };
 
-const estado = { seccion: 'ordenes', id: null, fichas: new Map(), red: null, quien: guardado('quien'), agenda: null, caidas: null, clientes: null,
+const olvidar = (k) => { try { localStorage.removeItem(`tecnicos.${k}`); } catch { /* sin almacenamiento */ } };
+
+const estado = { seccion: 'ordenes', id: null, fichas: new Map(), cerradas: new Set(), mensaje: '', red: null, quien: guardado('quien'), agenda: null, caidas: null, clientes: null,
   fallas: {}, cargando: 0, pedido: 0 };
 
-async function leer(ruta) {
+async function leer(ruta, opciones = {}) {
   let res;
   try {
-    res = await fetch(ruta, { cache: 'no-store', signal: AbortSignal.timeout(LIMITE_MS) });
+    res = await fetch(ruta, { ...opciones, cache: 'no-store', signal: AbortSignal.timeout(LIMITE_MS) });
   } catch {
     throw new Error('Sin conexión con el servidor. Revisá la señal y probá de nuevo.');
   }
   if (res.status === 401) {
-    location.replace('/login.html?volver=/app/');
+    location.replace(`/login.html?volver=/app/${location.hash}`);
     return new Promise(() => {});
   }
   const data = await res.json().catch(() => null);
@@ -213,6 +216,28 @@ function avisos() {
   return [estado.fallas[de], ...(estado[de]?.errores ?? [])].filter(Boolean).map((t) => el('p', { class: 'aviso', role: 'status' }, t));
 }
 
+// La orden que se ve, para completarla; si ya no está pendiente, solo se muestra lo que tiene cargado.
+function ordenAbierta() {
+  if (estado.seccion !== 'ordenes' || estado.id === null || estado.red === null || !estado.agenda) return null;
+  const o = estado.agenda.ordenes.find((x) => String(x.id) === estado.id);
+  return { id: estado.id, red: estado.red, abierta: Boolean(o), numero: o?.numero, tecnico: o?.tecnico_id };
+}
+const mostrarTrabajo = armarTrabajo({
+  pedir: leer, el,
+  borrador: { leer: (id) => guardado(`borrador.${id}`), guardar: (id, t) => (t ? guardar(`borrador.${id}`, t) : olvidar(`borrador.${id}`)) },
+  firma: (o) => (estado.quien && estado.quien !== 'ninguno' ? estado.quien : o.tecnico ?? null),
+  alCerrar: (o) => {
+    estado.cerradas.add(o.id);
+    sinCerradas();
+    estado.mensaje = `Orden ${o.numero ?? ''} cerrada.`;
+    setTimeout(() => { estado.mensaje = ''; dibujar(); }, 15000);
+    volver();
+    cargar(true);
+  },
+});
+// Una lectura que venía de antes del cierre todavía puede traerla.
+const sinCerradas = () => { if (estado.agenda) estado.agenda.ordenes = estado.agenda.ordenes.filter((o) => !estado.cerradas.has(o.id)); };
+
 function dibujar() {
   const abierto = estado.id !== null;
   $('titulo').textContent = abierto ? tituloDetalle() : TITULOS[estado.seccion];
@@ -232,7 +257,8 @@ function dibujar() {
     const n = b.querySelector('b');
     if (n) n.textContent = cuantos[b.dataset.ir] ?? '';
   }
-  $('lista').replaceChildren(...avisos(), ...(abierto ? detalle() : cuerpo()).filter(Boolean));
+  mostrarTrabajo(ordenAbierta());
+  $('lista').replaceChildren(...(estado.mensaje && !abierto ? [el('p', { class: 'aviso bueno', role: 'status' }, estado.mensaje)] : []), ...avisos(), ...(abierto ? detalle() : cuerpo()).filter(Boolean));
 }
 
 function llenarQuien() {
@@ -257,7 +283,10 @@ async function cargar(refrescar = false) {
     } catch (err) {
       if (red === estado.red) estado.fallas[clave] = err.message;
     }
-    if (clave === 'agenda') llenarQuien();
+    if (clave === 'agenda') {
+      sinCerradas();
+      llenarQuien();
+    }
     dibujar();
   };
   estado.cargando += 1;
@@ -301,31 +330,37 @@ function ir() {
   const vuelve = camino.at(-2) === aca;
   if (vuelve) camino.pop();
   else if (camino.at(-1) !== aca) camino.push(aca);
-  Object.assign(estado, leerRuta(aca));
+  const { seccion, id, red } = leerRuta(aca);
+  Object.assign(estado, { seccion, id });
+  if (red && estado.red !== null && red !== estado.red) elegirRed(red);
   dibujar();
   scrollTo(0, vuelve ? alturas.get(aca) ?? 0 : 0);
 }
 
 for (const b of document.querySelectorAll('nav button')) b.addEventListener('click', () => { location.hash = b.dataset.ir; });
 addEventListener('hashchange', ir);
-$('volver').addEventListener('click', () => {
+function volver() {
   if (camino.length > 1) history.back();
   else location.replace(`#${estado.seccion}`);
-});
+}
+$('volver').addEventListener('click', volver);
 $('actualizar').addEventListener('click', () => {
   for (const f of estado.fichas.values()) f.cuando = 0;
   cargar(true);
 });
 $('quien').addEventListener('change', () => { estado.quien = $('quien').value; guardar('quien', estado.quien); dibujar(); });
-$('red').addEventListener('change', () => {
-  estado.red = Number($('red').value);
+function elegirRed(red) {
+  if (![...$('red').options].some((o) => o.value === String(red))) return; // no la puede ver
+  $('red').value = red;
+  estado.red = red;
   guardar('red', estado.red);
   Object.assign(estado, { agenda: null, caidas: null, clientes: null, fallas: {} });
   estado.fichas.clear();
   $('texto').value = '';
   dibujar();
   cargar();
-});
+}
+$('red').addEventListener('change', () => elegirRed(Number($('red').value)));
 let espera;
 $('texto').addEventListener('input', () => { clearTimeout(espera); espera = setTimeout(buscar, 350); });
 $('buscar').addEventListener('submit', (e) => { e.preventDefault(); clearTimeout(espera); buscar(); $('texto').blur(); });
@@ -343,7 +378,8 @@ async function empezar() {
     }
     $('red').replaceChildren(...redes.map((r) => el('option', { value: r.id }, r.nombre)));
     $('red').hidden = redes.length < 2;
-    estado.red = (redes.find((r) => String(r.id) === guardado('red')) ?? redes[0]).id;
+    const pedida = leerRuta(location.hash).red;
+    estado.red = (redes.find((r) => r.id === pedida) ?? redes.find((r) => String(r.id) === guardado('red')) ?? redes[0]).id;
     $('red').value = estado.red;
     await cargar();
   } catch (err) {

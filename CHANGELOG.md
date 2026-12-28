@@ -1,5 +1,25 @@
 # Cambios
 
+## 0.24.0 · 28/12/2026
+
+El técnico completa la orden desde la app y la cierra. Cambian la API, la app, el respaldo y
+el APK (1.1). Sin cambios en la base ni en nginx.
+
+- **Completar una orden:** notas e imágenes, desde la cámara o la galería. Lo que se está
+  escribiendo queda en el teléfono si la app se cierra, y las imágenes que no se pudieron
+  subir se reintentan.
+- **Cerrar una orden:** se elige si se resolvió o no y se escribe qué se hizo; pide confirmar.
+  En Wispro queda **finalizada**, con la firma del técnico y el usuario de traza. Antes se
+  vuelve a leer la orden: si ya no está abierta, no se escribe. Si Wispro no contesta, se
+  avisa y no se repite solo.
+- **Las notas quedan en Wispro; las imágenes, en traza** (`data/fotos`): la API de Wispro no
+  las recibe. La nota lleva el enlace para verlas, con un usuario de traza. Se achican en el
+  teléfono y no llevan la ubicación de la cámara. Hasta 20 por orden.
+- **API:** `GET /api/tecnicos/orden`, `POST /api/tecnicos/nota` y `/terminar`, y
+  `GET`, `POST` y `DELETE /api/tecnicos/foto`. Puede usarlas quien vea la red.
+- **Respaldo:** las imágenes van a `respaldos-ftth/fotos`, solo las nuevas.
+- **APK 1.1:** abre la cámara y la galería (la 1.0 no). Se instala encima de la anterior.
+
 ## 0.23.0 · 28/12/2026
 
 En la app de los técnicos se puede abrir cada cosa. Cambian la API y la app; el APK y la

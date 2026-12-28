@@ -123,11 +123,18 @@ export function datosCliente(c, detalle, ahora = Date.now()) {
 export const SECCIONES = ['ordenes', 'reclamos', 'clientes', 'caidas'];
 export const ruta = (seccion, id) => `#${seccion}/${encodeURIComponent(id)}`;
 export function leerRuta(hash) {
-  const [seccion, id] = String(hash ?? '').replace(/^#/, '').split(/\/(.*)/s);
+  // Un tercer dato dice de qué red es: va en los enlaces que quedan en Wispro.
+  const [seccion, id, red] = String(hash ?? '').replace(/^#/, '').split('/');
   if (!SECCIONES.includes(seccion)) return { seccion: 'ordenes', id: null };
   try {
-    return { seccion, id: id ? decodeURIComponent(id) : null };
+    return { seccion, id: id ? decodeURIComponent(id) : null, ...(/^\d{1,9}$/.test(red ?? '') && { red: Number(red) }) };
   } catch {
     return { seccion, id: null };
   }
+}
+
+// El tamaño de una imagen achicada para que su lado mayor no pase de `lado`.
+export function medidas(ancho, alto, lado) {
+  const k = Math.min(1, lado / Math.max(ancho, alto));
+  return [Math.max(1, Math.round(ancho * k)), Math.max(1, Math.round(alto * k))];
 }

@@ -41,18 +41,34 @@ const browser = await chromium.launch();
 const errores = [];
 let sesion = true;
 let falla = false;
-const metodos = new Set();
+let sinSenal = false;
+const [fotos, subidas, escritos] = [[], [], []];
 async function pagina(ancho = 390, claro = false) {
   const ctx = await browser.newContext({ viewport: { width: ancho, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, locale: 'es-AR' });
   if (claro) await ctx.addInitScript(() => localStorage.setItem('ftth.tema', 'claro'));
   await ctx.route((u) => /^\/(api|auth)\//.test(u.pathname), (route) => {
     const u = new URL(route.request().url());
-    metodos.add(route.request().method());
+    const metodo = route.request().method();
     const json = (status, body) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (!sesion) return json(401, { error: 'sin sesión' });
     if (u.pathname === '/auth/session') return json(200, { usuario: 'franco' });
     if (u.pathname === '/api/redes') return json(200, { redes: [{ id: 2, nombre: 'CARCARAÑA' }] });
     if (falla) return json(502, { error: 'No se pudo leer el otro sistema.' });
+    if (u.pathname === '/api/tecnicos/orden') return json(200, { errores: [], abierta: true, notas: [{ id: 'n1', texto: 'Fui y no había nadie', cuando: enHoras(-3) }], fotos });
+    if (u.pathname === '/api/tecnicos/foto' && metodo === 'POST') {
+      if (sinSenal) return route.abort();
+      const cuerpo = route.request().postDataBuffer();
+      subidas.push({ tipo: route.request().headers()['content-type'], cuerpo });
+      const foto = { id: `f${subidas.length}`, cuando: enHoras(0), usuario: 'nino' };
+      fotos.push(foto);
+      return json(201, { foto });
+    }
+    if (u.pathname === '/api/tecnicos/foto' && metodo === 'DELETE') { fotos.splice(0, 1); return json(200, { ok: true }); }
+    if (u.pathname === '/api/tecnicos/foto') return route.fulfill({ status: 200, contentType: 'image/jpeg', body: subidas[0].cuerpo });
+    if (['/api/tecnicos/nota', '/api/tecnicos/terminar'].includes(u.pathname) && metodo === 'POST') {
+      escritos.push([u.pathname, route.request().postDataJSON()]);
+      return json(200, { ok: true });
+    }
     if (u.pathname === '/api/tecnicos/agenda') return json(200, AGENDA);
     if (u.pathname === '/api/olt/caidas') return json(200, CAIDAS);
     if (u.pathname === '/api/tecnicos/clientes') return json(200, { errores: [], mas: false, clientes: /gomez|391/i.test(u.searchParams.get('q')) ? [ana] : u.searchParams.get('q') === '#392' ? [{ ...luis, telefono: '0341 555555' }] : [] });
@@ -156,12 +172,66 @@ await page.reload();
 await page.waitForURL(/login\.html\?volver=/);
 sesion = true;
 await page.reload();
-await page.waitForURL(`${BASE}/app/`);
+await page.waitForURL(`${BASE}/app/#ordenes`); // a donde estaba
 comprobar(true, 'sin sesión va a la entrada y con sesión vuelve a la app');
 await page.goto(`${BASE}/login.html?volver=https://otro.ejemplo/`);
 await page.waitForURL(`${BASE}/`);
 comprobar(true, 'no vuelve a una dirección de afuera');
-comprobar([...metodos].join() === 'GET', 'la app solo consulta');
+
+
+// Completar y cerrar una orden.
+const t = await pagina();
+await t.goto(`${BASE}/app/#ordenes/o2`);
+await t.waitForSelector('#trabajo textarea');
+await t.waitForFunction(() => /no había nadie/.test(document.querySelector('#trabajo').textContent));
+comprobar(true, 'se ven las notas que ya tiene');
+await t.fill('#trabajo textarea', 'Cambié el conector');
+await t.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // vuelve a leer y a dibujar
+await t.waitForTimeout(400);
+comprobar(await t.evaluate(() => document.activeElement?.tagName === 'TEXTAREA' && document.activeElement.value === 'Cambié el conector'), 'actualizar no corta lo que se escribe');
+await t.reload();
+await t.waitForSelector('#trabajo textarea');
+comprobar(await t.inputValue('#trabajo textarea') === 'Cambié el conector', 'el borrador queda si la app se cierra');
+// Una foto grande, como las de la cámara.
+const grande = Buffer.from(await t.evaluate(async () => {
+  const c = new OffscreenCanvas(4000, 3000);
+  const x = c.getContext('2d');
+  for (let i = 0; i < 3000; i++) { x.fillStyle = `hsl(${i * 37 % 360} 80% 50%)`; x.fillRect(i * 911 % 4000, i * 577 % 3000, 300, 200); }
+  return [...new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.95 })).arrayBuffer())];
+}));
+sinSenal = true;
+await t.setInputFiles('#elegir', [{ name: 'a.jpg', mimeType: 'image/jpeg', buffer: grande }]);
+await t.waitForSelector('#reintentar:visible');
+comprobar(subidas.length === 0, 'sin señal, la imagen queda para reintentar');
+sinSenal = false;
+await t.click('#reintentar');
+await t.waitForSelector('#fotos img');
+const { tipo, cuerpo } = subidas[0];
+const medida = await t.evaluate(async (b) => { const m = await createImageBitmap(new Blob([new Uint8Array(b)])); return [m.width, m.height]; }, [...cuerpo]);
+comprobar(tipo === 'image/jpeg' && cuerpo.length < 1e6 && medida.join() === '1600,1200', 'la imagen se achica antes de mandarla');
+await t.setInputFiles('#sacar', [{ name: 'b.txt', mimeType: 'text/plain', buffer: Buffer.from('hola') }]);
+await t.waitForFunction(() => /no se pudo abrir/i.test(document.querySelector('#aviso-trabajo').textContent));
+comprobar(subidas.length === 1, 'lo que no es una imagen no se manda');
+comprobar(await entra(t), 'el formulario entra en 390 px');
+await t.screenshot({ path: `${CAPTURAS}app-completar.png`, fullPage: true });
+await t.click('#guardar');
+await t.waitForFunction(() => /guardada/i.test(document.querySelector('#aviso-trabajo').textContent));
+comprobar(escritos[0][0] === '/api/tecnicos/nota' && escritos[0][1].texto === 'Cambié el conector' && escritos[0][1].tecnico === 'n' && await t.inputValue('#trabajo textarea') === '', 'la nota se guarda y el borrador se vacía');
+await t.click('#cerrar');
+comprobar(await t.locator('#cierre').isHidden() && /qué se hizo/i.test(await t.textContent('#aviso-trabajo')), 'no se cierra sin decir qué se hizo');
+await t.fill('#trabajo textarea', 'Quedó andando');
+await t.click('#cerrar');
+await t.click('#confirmar');
+comprobar(escritos.length === 1, 'no se cierra sin decir si se resolvió');
+await t.click('text=Se resolvió');
+await t.screenshot({ path: `${CAPTURAS}app-cerrar.png`, fullPage: true });
+await t.click('#confirmar');
+await t.waitForFunction(() => document.querySelector('h1').textContent === 'Órdenes');
+comprobar(escritos[1][0] === '/api/tecnicos/terminar' && escritos[1][1].resultado === 'success' && escritos[1][1].texto === 'Quedó andando', 'el cierre');
+comprobar(/Orden 2 cerrada/.test(await t.textContent('main')) && await t.locator('a[href="#ordenes/o2"]').count() === 0, 'la orden cerrada sale de la lista');
+await t.goto(`${BASE}/app/#ordenes/ya-no/1`);
+await t.waitForSelector('#fotos img');
+comprobar(await t.locator('#trabajo textarea').isHidden(), 'el enlace de Wispro muestra las imágenes de una orden cerrada, sin poder cargar');
 await browser.close();
 servidor.close();
 terminar(errores.filter((e) => /app\//.test(e) || !/maplibre|webgl/i.test(e)));

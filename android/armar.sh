@@ -6,8 +6,8 @@
 # La firma no está en el repositorio. Tiene que ser siempre la misma: con otra, Android no
 # actualiza la app y hay que desinstalarla. Subir VERSION_CODIGO en cada versión.
 set -euo pipefail
-VERSION_CODIGO=1
-VERSION_NOMBRE=1.0
+VERSION_CODIGO=2
+VERSION_NOMBRE=1.1
 aqui="$(cd "$(dirname "$0")" && pwd)"
 salida="$(realpath -m "${1:?falta el archivo de salida}")"
 : "${BUILD_TOOLS:?}" "${PLATAFORMA:?}" "${FIRMA:?}" "${FIRMA_CLAVE:?}"
