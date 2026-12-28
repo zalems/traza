@@ -1,4 +1,4 @@
-// Completar una orden: notas, imágenes y cierre. Vive fuera de la lista, que se vuelve a dibujar
+// Completar una orden o un reclamo: notas, imágenes y cierre. Vive fuera de la lista, que se vuelve a dibujar
 // cada minuto: así no se corta lo que se está escribiendo. El borrador queda en el teléfono.
 import { fecha, medidas } from './agenda.js';
 
@@ -25,10 +25,10 @@ async function achicar(archivo) {
 }
 
 // pedir(ruta, opciones): fetch que devuelve JSON o falla con el motivo. borrador: { leer, guardar }.
-// firma(): el técnico que firma. alCerrar(orden): cuando quedó cerrada.
-export function armarTrabajo({ pedir, el, borrador, firma, alCerrar }) {
+// firma(): el técnico que firma. alCerrar(orden): cuando quedó cerrada. alAnotar(): cuando se guardó una nota.
+export function armarTrabajo({ pedir, el, borrador, firma, alCerrar, alAnotar }) {
   const texto = $('hecho');
-  let orden = null; // { id, numero, red, abierta }
+  let orden = null; // lo que se ve: { que: 'orden' o 'reclamo', id, numero, red, abierta }
   let ocupado = false;
   let pendientes = []; // imágenes achicadas que no llegaron
 
@@ -126,7 +126,7 @@ export function armarTrabajo({ pedir, el, borrador, firma, alCerrar }) {
     decir(que === 'nota' ? 'Guardando…' : 'Cerrando…');
     try {
       await pedir(`/api/tecnicos/${que}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ red: o.red, orden: o.id, texto: texto.value.trim(), tecnico: firma(o), ...mas }) });
+        body: JSON.stringify({ red: o.red, [o.que]: o.id, texto: texto.value.trim(), tecnico: firma(o), ...mas }) });
       borrador.guardar(o.id, '');
       if (esta(o)) texto.value = '';
       return true;
@@ -149,7 +149,8 @@ export function armarTrabajo({ pedir, el, borrador, firma, alCerrar }) {
       return;
     }
     if (await mandar('nota', o) && esta(o)) {
-      decir('Nota guardada en Wispro.');
+      decir(o.que === 'reclamo' ? 'Nota guardada en la descripción del reclamo.' : 'Nota guardada en Wispro.');
+      alAnotar();
       await leerCargado(o);
     }
   });
@@ -161,7 +162,7 @@ export function armarTrabajo({ pedir, el, borrador, firma, alCerrar }) {
   $('cerrar').addEventListener('click', () => {
     if (pendientes.length) decir('Hay imágenes sin subir: tocá «Reintentar» antes de cerrar.', true);
     else if (!texto.value.trim()) {
-      decir('Antes de cerrarla, escribí qué se hizo.', true);
+      decir('Antes de cerrar, escribí qué se hizo.', true);
       texto.focus();
     } else {
       decir('');
@@ -173,9 +174,9 @@ export function armarTrabajo({ pedir, el, borrador, firma, alCerrar }) {
   $('confirmar').addEventListener('click', async () => {
     const o = orden;
     const resultado = $('cierre').querySelector('input:checked')?.value;
-    if (!resultado) decir('Elegí si se resolvió o no.', true);
-    else if (!texto.value.trim()) decir('Antes de cerrarla, escribí qué se hizo.', true);
-    else if (await mandar('terminar', o, { resultado })) alCerrar(o);
+    if (o.que === 'orden' && !resultado) decir('Elegí si se resolvió o no.', true);
+    else if (!texto.value.trim()) decir('Antes de cerrar, escribí qué se hizo.', true);
+    else if (await mandar('terminar', o, o.que === 'orden' ? { resultado } : {})) alCerrar(o);
   });
 
   // La orden que se ve (o null). Con la misma, no toca nada: puede haber algo a medio escribir.
@@ -190,7 +191,11 @@ export function armarTrabajo({ pedir, el, borrador, firma, alCerrar }) {
     pendientes = [];
     $('reintentar').hidden = true;
     $('cargar').hidden = !o.abierta;
-    $('titulo-trabajo').textContent = o.abierta ? 'Completar la orden' : 'Lo que se cargó';
+    const esOrden = o.que === 'orden';
+    $('titulo-trabajo').textContent = !o.abierta ? 'Lo que se cargó' : esOrden ? 'Completar la orden' : 'Completar el reclamo';
+    $('cerrar').textContent = esOrden ? 'Cerrar orden' : 'Cerrar reclamo';
+    $('como-quedo').textContent = esOrden ? '¿Cómo quedó?' : '¿Cerrar el reclamo?';
+    for (const l of $('cierre').querySelectorAll('label')) l.hidden = !esOrden;
     texto.value = o.abierta ? borrador.leer(o.id) : '';
     abrirCierre(false);
     decir('');

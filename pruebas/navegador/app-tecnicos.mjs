@@ -32,7 +32,8 @@ const AGENDA = { configurada: { wispro: true, panel: true }, errores: [], leido:
   empleados: [{ id: 'f', nombre: 'Franco' }, { id: 'n', nombre: 'Nino' }],
   ordenes: [orden(1, { tipo: 'installation', cliente: ana }), orden(2, { tecnico_id: 'n', tecnico: 'Nino', cliente: luis, reclamo: 7 }),
     orden(3, { inicio: null, tipo: 'installation', cliente: carla })],
-  reclamos: [{ id: 'r7', numero: 7, titulo: 'Sin <b>internet</b>', descripcion: '<img src=x onerror="window.roto=1">', estado: 'assigned',
+  reclamos: [{ id: 'r8', numero: 8, titulo: 'Lento', descripcion: 'Anda lento', estado: 'finalized', creado: enHoras(-30), tecnico_id: 'n', tecnico: 'Nino', cliente: ana },
+    { id: 'r7', numero: 7, titulo: 'Sin <b>internet</b>', descripcion: '<img src=x onerror="window.roto=1">', estado: 'assigned',
     creado: enHoras(-20), tecnico_id: 'n', tecnico: 'Nino', cliente: luis }] };
 const CAIDAS = { errores: [], cuentas: { ahora: 1 }, ahora: [{ sn: 'S1', motivo: 'fibra', inicio: enHoras(-2), nombre: 'Pereyra Luis',
   contrato: 392, direccion: 'Belgrano 523', nap: 'NAP-044', interfaz: '0/13/2', ont_id: 4, larga: false, cortes_24h: 3 }] };
@@ -128,7 +129,7 @@ await page.waitForFunction(() => /ya no está/i.test(document.querySelector('mai
 comprobar(true, 'dice cuando la orden ya no está');
 await page.click('[data-ir=reclamos]');
 await page.waitForFunction(() => document.querySelector('h1').textContent === 'Reclamos');
-comprobar((await page.textContent('article h3')) === 'Sin <b>internet</b>' && !(await page.evaluate(() => window.roto)), 'el texto de Wispro no entra como HTML');
+comprobar((await page.locator('article h3').last().textContent()) === 'Sin <b>internet</b>' && !(await page.evaluate(() => window.roto)), 'el texto de Wispro no entra como HTML');
 await page.screenshot({ path: `${CAPTURAS}app-reclamos.png` });
 
 await page.click('[data-ir=caidas]');
@@ -229,6 +230,24 @@ await t.click('#confirmar');
 await t.waitForFunction(() => document.querySelector('h1').textContent === 'Órdenes');
 comprobar(escritos[1][0] === '/api/tecnicos/terminar' && escritos[1][1].resultado === 'success' && escritos[1][1].texto === 'Quedó andando', 'el cierre');
 comprobar(/Orden 2 cerrada/.test(await t.textContent('main')) && await t.locator('a[href="#ordenes/o2"]').count() === 0, 'la orden cerrada sale de la lista');
+// El reclamo con una orden abierta manda a cerrarla; el finalizado se cierra.
+await t.goto(`${BASE}/app/#reclamos/r7`);
+await t.waitForFunction(() => document.querySelector('h1').textContent === 'Reclamo 7');
+await t.waitForSelector('#trabajo textarea');
+comprobar(await t.textContent('#titulo-trabajo') === 'Completar el reclamo' && await t.textContent('#cerrar') === 'Cerrar reclamo', 'el reclamo se completa como la orden');
+await t.click('[data-ir=reclamos]');
+await t.waitForFunction(() => document.querySelector('h1').textContent === 'Reclamos');
+comprobar(/Finalizado, falta cerrarlo/.test(await t.textContent('main')), 'dice cuáles falta cerrar');
+await t.locator('a[href="#reclamos/r8"]').click();
+await t.fill('#trabajo textarea', 'Quedó bien');
+await t.click('#cerrar');
+comprobar(await t.locator('text=Se resolvió').isHidden(), 'un reclamo no pide resultado');
+await t.screenshot({ path: `${CAPTURAS}app-cerrar-reclamo.png` });
+await t.click('#confirmar');
+await t.waitForFunction(() => document.querySelector('h1').textContent === 'Reclamos');
+const [rutaR, r8] = escritos.at(-1);
+comprobar(rutaR === '/api/tecnicos/terminar' && r8.reclamo === 'r8' && !('orden' in r8) && !('resultado' in r8) && r8.texto === 'Quedó bien', 'el cierre del reclamo');
+comprobar(/Reclamo 8 cerrado/.test(await t.textContent('main')) && await t.locator('a[href="#reclamos/r8"]').count() === 0, 'el reclamo cerrado sale de la lista');
 await t.goto(`${BASE}/app/#ordenes/ya-no/1`);
 await t.waitForSelector('#fotos img');
 comprobar(await t.locator('#trabajo textarea').isHidden(), 'el enlace de Wispro muestra las imágenes de una orden cerrada, sin poder cargar');

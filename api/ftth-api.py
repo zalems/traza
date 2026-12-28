@@ -81,9 +81,12 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   GET    /api/tecnicos/agenda?red=ID[&refrescar=1]   para la app de los técnicos: {empleados, ordenes (sin
                                        terminar), reclamos (abiertos)} de Wispro, cada uno con la ficha del
                                        cliente (teléfono, dirección, ubicación, caja, ONT). Solo lectura
-  GET    /api/tecnicos/orden?red=ID&orden=UUID   lo cargado en una orden: {abierta, notas (de Wispro), fotos}
+  GET    /api/tecnicos/orden?red=ID&orden=UUID   lo cargado en una orden o un reclamo (vale el id de cualquiera
+                                       de los dos, también en foto): {abierta, notas (de Wispro), fotos}
   POST   /api/tecnicos/nota            {red, orden, texto, tecnico}: agrega una nota a la orden en Wispro
   POST   /api/tecnicos/terminar        {red, orden, resultado (success|failure), texto, tecnico}: la finaliza en Wispro
+                                       (nota y terminar con «reclamo» en vez de «orden»: lo escrito se agrega a su
+                                       descripción y, en terminar, queda cerrado)
   GET    /api/tecnicos/foto?red=ID&orden=UUID&foto=ID   una imagen (quedan en data/fotos, no en Wispro)
   POST   /api/tecnicos/foto?red=ID&orden=UUID   agrega una (el cuerpo es el JPEG, hasta 1 MB); DELETE la quita
   GET    /api/tecnicos/clientes?red=ID&q=TEXTO   hasta 30 fichas: por nombre, contrato, dirección, NAP o serie
@@ -2991,7 +2994,8 @@ class DatosWispro:
 VIVE_AGENDA = 60  # s
 MAX_FICHAS = 30
 ORDEN_ABIERTA = ("pending", "to_reschedule")
-RECLAMO_TERMINADO = ("closed", "finalized")
+# Al terminar la última orden de un reclamo, Wispro lo pasa a «finalizado»: falta cerrarlo.
+RECLAMO_TERMINADO = ("closed",)
 
 
 def texto_plano(valor, limite: int = 2000):
@@ -3035,7 +3039,7 @@ class DatosAgenda:
         if not leido:
             raise falla
         self.empleados = [e for e in leido.get("los empleados", []) if e.get("id")]
-        self.sin_ordenes = "las órdenes" not in leido
+        self.sin_ordenes, self.sin_reclamos = "las órdenes" not in leido, "los reclamos" not in leido
         # (si Wispro ignorara el filtro, vendrían todas y repetidas)
         ordenes = {o.get("id"): o for o in leido.get("las órdenes", []) if o.get("state") in ORDEN_ABIERTA}
         self.ordenes = list(ordenes.values())
@@ -3046,7 +3050,7 @@ class DatosAgenda:
 
 
 def reclamo_abierto(r: dict) -> bool:
-    return r.get("state") not in RECLAMO_TERMINADO and not r.get("closed_at") and not r.get("finalized_at")
+    return r.get("state") not in RECLAMO_TERMINADO and not r.get("closed_at")
 
 
 class FichasTecnicos:
@@ -5337,60 +5341,78 @@ class Integraciones:
 
     # --- lo que la app escribe: notas y cierre de una orden
 
-    def _orden_abierta(self, red_id: int, orden: str, fresca: bool):
-        """(Wispro, la agenda, la orden) si es de esta red y sigue abierta; si no, no se escribe nada."""
-        if not isinstance(orden, str) or not UUID.fullmatch(orden):
-            raise ApiError(HTTPStatus.BAD_REQUEST, "Orden inválida.")
+    def _abierto(self, red_id: int, ref: str, fresca: bool):
+        """(Wispro, la agenda, la orden o None, el reclamo o None) si es de esta red y sigue abierto;
+        si no, no se escribe nada."""
         w = self.wispro(red_id)
         if w is None:
             raise ApiError(HTTPStatus.CONFLICT, "Esta red no está conectada con Wispro.")
         da = DatosAgenda(w) if fresca else self._guardado(("tecnicos", red_id), VIVE_AGENDA, lambda: DatosAgenda(w))
-        if da.sin_ordenes:
-            raise IntegracionError("no entregó las órdenes")
-        o = next((o for o in da.ordenes if o.get("id") == orden), None)
-        if o is None:
-            raise ApiError(HTTPStatus.CONFLICT, "Esta orden ya no está abierta en Wispro. Actualizá la lista.")
-        return w, da, o
+        o = next((o for o in da.ordenes if o.get("id") == ref), None)
+        r = next((r for r in da.reclamos if r.get("id") == ref and reclamo_abierto(r)), None)
+        if o is None and r is None:
+            if da.sin_ordenes or da.sin_reclamos:
+                raise IntegracionError("no entregó las órdenes o los reclamos")
+            raise ApiError(HTTPStatus.CONFLICT, "Ya no está abierto en Wispro. Actualizá la lista.")
+        return w, da, o, r
 
-    def orden_tecnicos(self, red_id: int, orden: str, fotos: Fotos) -> dict:
-        """Lo que ya se cargó en una orden, esté abierta o no."""
-        out = {"errores": [], "notas": [], "fotos": fotos.lista(red_id, orden), "abierta": False}
+    def orden_tecnicos(self, red_id: int, ref: str, fotos: Fotos) -> dict:
+        """Lo que ya se cargó en una orden o un reclamo, esté abierto o no."""
+        out = {"errores": [], "notas": [], "fotos": fotos.lista(red_id, ref), "abierta": False}
         w = self.wispro(red_id)
         if w is None:
             return out
+        o = r = None
         try:
-            notas = w.todo(f"/order/orders/{orden}/feedbacks")
-            out["notas"] = [{"id": n.get("id"), "texto": texto_plano(n.get("body"), MAX_NOTA + 500),
-                             "cuando": texto_corto(n.get("created_at"), 40)} for n in notas if n.get("body")]
-            out["notas"].sort(key=lambda n: momento(n["cuando"]) or 0)
-        except IntegracionError as err:
-            out["errores"].append(f"Wispro, las notas: {err}.")
-        try:
-            self._orden_abierta(red_id, orden, False)
+            _, _, o, r = self._abierto(red_id, ref, False)
             out["abierta"] = True
         except (ApiError, IntegracionError):
             pass
+        if r is None:  # (lo que se anota en un reclamo está en su descripción)
+            notas = o.get("feedbacks") if o else None
+            if not isinstance(notas, list):
+                try:
+                    # Sin paginar: con page y per_page, Wispro contestó 500 (28/12/2026).
+                    notas = w.get(f"/order/orders/{ref}/feedbacks").get("data")
+                except IntegracionError:
+                    out["errores"].append("Wispro no entregó las notas de esta orden: se ven en Wispro.")
+            out["notas"] = [{"id": n.get("id"), "texto": texto_plano(n.get("body"), MAX_NOTA + 500),
+                             "cuando": texto_corto(n.get("created_at"), 40)}
+                            for n in (notas if isinstance(notas, list) else []) if isinstance(n, dict) and n.get("body")]
+            out["notas"].sort(key=lambda n: momento(n["cuando"]) or 0)
         return out
 
-    def escribir_orden(self, red_id: int, orden: str, texto: str, tecnico, usuario: str, enlace: str, resultado=None):
-        """Una nota en la orden o, con resultado (success o failure), su cierre. Se manda una sola
-        vez: si Wispro no contesta, no se sabe si lo hizo, y repetirlo lo cargaría dos veces."""
-        w, da, o = self._orden_abierta(red_id, orden, fresca=True)
+    def escribir_tecnicos(self, red_id: int, ref: str, texto: str, tecnico, usuario: str, enlace: str, resultado=None):
+        """Una nota en una orden o un reclamo o, con resultado, su cierre (success o failure en una
+        orden, closed en un reclamo). Se manda una sola vez: si Wispro no contesta, no se sabe si
+        lo hizo, y repetirlo lo cargaría dos veces."""
+        w, da, o, r = self._abierto(red_id, ref, fresca=True)
+        if (resultado == "closed") != (r is not None) and resultado is not None:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Falta decir si se resolvió o no." if o else "Eso no es una orden.")
+        if resultado == "closed":
+            if da.sin_ordenes:
+                raise IntegracionError("no entregó las órdenes")
+            suyas = [str(x.get("sequential_id")) for x in da.ordenes if x.get("ticketable_id") == ref]
+            if suyas:
+                raise ApiError(HTTPStatus.CONFLICT, f"Este reclamo tiene abierta la orden {', '.join(suyas)}: cerrala primero.")
         nombres = {e["id"]: texto_corto(e.get("name"), 80) or "Sin nombre" for e in da.empleados}
-        firma = next((i for i in (tecnico, o.get("employee_id")) if isinstance(i, str) and i in nombres), None)
+        asignado = o.get("employee_id") if o else r.get("assignable_id")
+        firma = next((i for i in (tecnico, asignado) if isinstance(i, str) and i in nombres), None)
         pie = f"{nombres[firma]}, desde la app (usuario {usuario})" if firma else f"Desde la app (usuario {usuario})"
         cuerpo = "\n\n".join(x for x in (texto, enlace and f"Imágenes: {enlace}", pie) if x)
         try:
-            if resultado is None:
+            if r is not None:
+                self._escribir_reclamo(w, r, cuerpo, cerrar=resultado == "closed")
+            elif resultado is None:
                 feedback = {"body": cuerpo}
                 otro = next((k.get("id") for k in w.todo("/order/feedback_kinds")
                              if re.match(r"otr|other", normalizado(k.get("name") or ""))), None)
                 if otro:
                     feedback["feedback_kind_id"] = otro
-                w._pedir(f"{w.url}/order/orders/{orden}/feedbacks", "POST", {"feedback": feedback})
+                w._pedir(f"{w.url}/order/orders/{ref}/feedbacks", "POST", {"feedback": feedback})
             else:
                 feedback = {"body": cuerpo, **({"creatable_id": firma, "creatable_type": "Employee"} if firma else {})}
-                w._pedir(f"{w.url}/order/orders/{orden}/finalize", "PATCH", {"order": {"result": resultado}, "feedback": feedback})
+                w._pedir(f"{w.url}/order/orders/{ref}/finalize", "PATCH", {"order": {"result": resultado}, "feedback": feedback})
         except IntegracionError as err:
             if err.codigo is None or err.codigo >= 500:
                 raise ApiError(HTTPStatus.BAD_GATEWAY, f"No se sabe si Wispro lo guardó ({err}). Actualizá y fijate antes de repetirlo.") from None
@@ -5398,7 +5420,28 @@ class Integraciones:
         finally:
             with self._candado:  # que la lista muestre enseguida lo que quedó
                 self._cache.pop((self._firma, "tecnicos", red_id), None)
-        log.info("orden %s de la red %s: %s por %s", orden, red_id, resultado or "nota", usuario)
+        log.info("%s %s de la red %s: %s por %s", "reclamo" if r else "orden", ref, red_id, resultado or "nota", usuario)
+
+    @staticmethod
+    def _escribir_reclamo(w, r: dict, cuerpo: str, cerrar: bool):
+        """La API de Wispro no recibe comentarios de un reclamo: lo escrito se agrega al final de su
+        descripción, sin tocar lo que había. Después se comprueba que haya quedado."""
+        antes = str(r.get("description") or "")
+        cuando = datetime.now(timezone(timedelta(hours=-3))).strftime("%d/%m/%Y %H:%M")
+        agregado = f"[{cuando}] {cuerpo}"
+        if re.search(r"<(p|div|br|ul|ol|li|span|strong|b|em)\b[^<>]*>", antes, re.I):
+            descripcion = antes + "<p>" + html.escape(agregado, quote=False).replace("\n", "<br>") + "</p>"
+        else:
+            descripcion = f"{antes}\n\n{agregado}".strip()
+        campos = {"description": descripcion, **({"state": "closed"} if cerrar else {})}
+        # La referencia pone el estado en la dirección y los demás campos sueltos: va en los dos lados.
+        w._pedir(f"{w.url}/help_desk/issues/{r['id']}{'?state=closed' if cerrar else ''}", "PUT", campos)
+        quedo = next((x for x in w.todo("/help_desk/issues") if x.get("id") == r["id"]), {})
+        if cerrar and quedo and reclamo_abierto(quedo):
+            raise ApiError(HTTPStatus.BAD_GATEWAY, "Wispro contestó que sí, pero el reclamo sigue abierto. Cerralo desde Wispro.")
+        if quedo and cuando not in texto_plano(quedo.get("description"), 100_000):
+            raise ApiError(HTTPStatus.BAD_GATEWAY, ("El reclamo se cerró, pero" if cerrar else "Wispro contestó que sí, pero")
+                           + " no guardó lo escrito. Cargalo desde Wispro.")
 
     def clientes_tecnicos(self, red_id: int, texto: str) -> dict:
         out = {"configurada": self.estado(red_id), "errores": [], "clientes": [], "mas": False}
@@ -7440,29 +7483,30 @@ class Handler(BaseHTTPRequestHandler):
                 return HTTPStatus.OK, Archivo(fotos.leer(red_id, orden, q("foto")), "image/jpeg")
             if path == "/api/tecnicos/foto" and method == "POST":
                 contenido = self.read_foto()
-                integ._orden_abierta(red_id, orden, False)
+                integ._abierto(red_id, orden, False)
                 return HTTPStatus.CREATED, {"foto": fotos.guardar(red_id, orden, contenido, user)}
             if path == "/api/tecnicos/foto" and method == "DELETE":
-                integ._orden_abierta(red_id, orden, False)
+                integ._abierto(red_id, orden, False)
                 fotos.borrar(red_id, orden, q("foto"))
                 return HTTPStatus.OK, {"ok": True}
         elif method == "POST":
             data = self.read_json()
-            red_id, orden, texto = self.red_param(data.get("red")), data.get("orden"), data.get("texto")
+            es_reclamo = data.get("reclamo") is not None
+            red_id, orden, texto = self.red_param(data.get("red")), data.get("reclamo" if es_reclamo else "orden"), data.get("texto")
             if not isinstance(orden, str) or not UUID.fullmatch(orden):
-                raise ApiError(HTTPStatus.BAD_REQUEST, "Orden inválida.")
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Orden o reclamo inválido.")
             if not isinstance(texto, str) or len(texto) > MAX_NOTA:
                 raise ApiError(HTTPStatus.BAD_REQUEST, f"El texto tiene que tener hasta {MAX_NOTA} letras.")
             hay, texto, resultado = fotos.lista(red_id, orden), texto.strip(), None
             if path == "/api/tecnicos/terminar":
-                resultado = data.get("resultado")
-                if resultado not in ("success", "failure"):
+                resultado = "closed" if es_reclamo else data.get("resultado")
+                if not es_reclamo and resultado not in ("success", "failure"):
                     raise ApiError(HTTPStatus.BAD_REQUEST, "Falta decir si se resolvió o no.")
             if not texto and (resultado or not hay):
                 raise ApiError(HTTPStatus.BAD_REQUEST, "Escribí qué se hizo.")
             host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
-            enlace = f"https://{host}/app/#ordenes/{orden}/{red_id}" if hay and host else ""
-            integ.escribir_orden(red_id, orden, texto, data.get("tecnico"), user, enlace, resultado)
+            enlace = f"https://{host}/app/#{'reclamos' if es_reclamo else 'ordenes'}/{orden}/{red_id}" if hay and host else ""
+            integ.escribir_tecnicos(red_id, orden, texto, data.get("tecnico"), user, enlace, resultado)
             return HTTPStatus.OK, {"ok": True}
         raise ApiError(HTTPStatus.NOT_FOUND, "No existe esa ruta.")
 

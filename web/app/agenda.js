@@ -64,7 +64,7 @@ export function comoLlegar(ubicacion) {
 const TIPOS = { installation: 'Alta', resignation: 'Baja', technical: 'Servicio técnico', feasibility: 'Factibilidad' };
 export const tipoOrden = (t) => (Object.hasOwn(TIPOS, t ?? '') ? TIPOS[t] : 'Orden');
 
-const ESTADOS = { pending: 'Pendiente', assigned: 'Asignado', to_reschedule: 'A reprogramar', enabled: 'Habilitado',
+const ESTADOS = { pending: 'Pendiente', assigned: 'Asignado', to_reschedule: 'A reprogramar', finalized: 'Finalizado, falta cerrarlo', enabled: 'Habilitado',
   disabled: 'Cortado', alerted: 'Con aviso', degraded: 'Degradado' };
 export const textoEstado = (e) => (Object.hasOwn(ESTADOS, e ?? '') ? ESTADOS[e] : e ?? '');
 

@@ -48,7 +48,7 @@ class Falso:
         self.nombre = nombre
         self.rutas = {}
         self.pedidos = []
-        self.escrituras, self.escritos = {}, []
+        self.escrituras, self.escritos, self.consultas = {}, [], []
         self.caido = False
         falso = self
 
@@ -81,6 +81,7 @@ class Falso:
                 u = urlsplit(self.path)
                 cuerpo = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"null")
                 falso.escritos.append((self.command, u.path, cuerpo))
+                falso.consultas.append(parse_qs(u.query))
                 fn = falso.escrituras.get((self.command, u.path))
                 status, body = fn(cuerpo) if fn else (404, {"detail": "Not Found"})
                 data = json.dumps(body).encode()
@@ -89,7 +90,7 @@ class Falso:
                 self.end_headers()
                 self.wfile.write(data)
 
-            do_POST = do_PATCH = escribir
+            do_POST = do_PATCH = do_PUT = escribir
 
             def log_message(self, *a):
                 pass
