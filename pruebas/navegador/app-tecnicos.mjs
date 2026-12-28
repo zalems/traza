@@ -55,7 +55,7 @@ async function pagina(ancho = 390, claro = false) {
     if (falla) return json(502, { error: 'No se pudo leer el otro sistema.' });
     if (u.pathname === '/api/tecnicos/agenda') return json(200, AGENDA);
     if (u.pathname === '/api/olt/caidas') return json(200, CAIDAS);
-    if (u.pathname === '/api/tecnicos/clientes') return json(200, { errores: [], mas: false, clientes: /gomez/i.test(u.searchParams.get('q')) ? [ana] : [] });
+    if (u.pathname === '/api/tecnicos/clientes') return json(200, { errores: [], mas: false, clientes: /gomez|391/i.test(u.searchParams.get('q')) ? [ana] : u.searchParams.get('q') === '#392' ? [{ ...luis, telefono: '0341 555555' }] : [] });
     return json(404, { error: 'No existe esa ruta.' });
   });
   const page = await ctx.newPage();
@@ -84,6 +84,32 @@ await page.waitForSelector('article');
 comprobar(await page.locator('article').count() === 2 && await page.inputValue('#quien') === 'f', 'se recuerda quién es');
 await page.selectOption('#quien', '');
 
+// Tocar la tarjeta (no solo el título) abre la orden, con todo; atrás vuelve al mismo lugar.
+await page.evaluate(() => scrollTo(0, 150));
+const antes = await page.evaluate(() => scrollY);
+await page.locator('article').nth(1).locator('.texto').click({ force: true });
+await page.waitForSelector('#volver:visible');
+const detalle = await page.textContent('main');
+comprobar(/Orden 2/.test(await page.textContent('h1')) && ['Pereyra Luis', '#392', 'Orden 2', 'Nino', 'NAP-044', '0/13/2', 'Belgrano 523'].every((t) => detalle.includes(t)), 'la orden abierta muestra todo');
+comprobar(!/null|undefined|false|NaN/.test(detalle) && await entra(page), 'el detalle, sin valores sueltos y entra');
+await page.screenshot({ path: `${CAPTURAS}app-orden.png`, fullPage: true });
+await page.click('main a[href="#reclamos/r7"]');
+await page.waitForFunction(() => document.querySelector('h1').textContent === 'Reclamo 7');
+comprobar(await page.locator('main a[href="#ordenes/o2"]').count() === 1, 'del reclamo se llega a su orden');
+await page.click('#volver');
+await page.waitForFunction(() => document.querySelector('h1').textContent === 'Orden 2');
+await page.goBack();
+await page.waitForFunction(() => document.querySelector('h1').textContent === 'Órdenes');
+comprobar(await page.evaluate(() => scrollY) === antes && antes > 0, 'atrás vuelve a la lista, en el mismo lugar');
+await page.goto(`${BASE}/app/#ordenes/o1`);
+await page.reload();
+await page.waitForSelector('dl');
+await page.click('#volver');
+await page.waitForFunction(() => document.querySelector('h1').textContent === 'Órdenes');
+comprobar(true, 'una orden recargada también vuelve a la lista');
+await page.goto(`${BASE}/app/#ordenes/ya-no`);
+await page.waitForFunction(() => /ya no está/i.test(document.querySelector('main').textContent));
+comprobar(true, 'dice cuando la orden ya no está');
 await page.click('[data-ir=reclamos]');
 await page.waitForFunction(() => document.querySelector('h1').textContent === 'Reclamos');
 comprobar((await page.textContent('article h3')) === 'Sin <b>internet</b>' && !(await page.evaluate(() => window.roto)), 'el texto de Wispro no entra como HTML');
@@ -94,11 +120,20 @@ await page.waitForFunction(() => document.querySelector('h1').textContent === 'C
 comprobar(/Pereyra Luis · #392/.test(await page.textContent('article')) && /3 cortes en 24 h/.test(await page.textContent('article')), 'la caída con su cliente');
 await page.screenshot({ path: `${CAPTURAS}app-caidas.png` });
 
+await page.locator('article').first().click();
+await page.waitForSelector('main a[href="tel:0341555555"]');
+comprobar(/NAP-044/.test(await page.textContent('main')), 'la caída abierta trae la ficha y el teléfono');
+await page.screenshot({ path: `${CAPTURAS}app-caida.png`, fullPage: true });
+
 await page.click('[data-ir=clientes]');
 await page.fill('#texto', 'gomez');
 await page.waitForSelector('article');
 comprobar(/-21,3 dBm/.test(await page.textContent('article')), 'la ficha con su potencia');
 await page.screenshot({ path: `${CAPTURAS}app-clientes.png` });
+await page.locator('article h3').click({ force: true });
+await page.waitForSelector('dl');
+comprobar(/HWTC90BCF28A/.test(await page.textContent('main')), 'el cliente abierto');
+await page.click('#volver');
 await page.fill('#texto', 'nadie');
 await page.waitForFunction(() => /No encontré/.test(document.querySelector('main').textContent));
 comprobar(true, 'dice cuando no encuentra');

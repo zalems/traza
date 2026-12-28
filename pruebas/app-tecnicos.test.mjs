@@ -43,4 +43,25 @@ assert.equal(A.senal({ nivel: 'caida', motivo: 'energia' }).nivel, 'caida');
 assert.equal(A.senal({ nivel: 'caida', motivo: 'corte', causa: 'deactive ONT success' }, detalleCaida).texto, 'Caída · cortada: desactivada en la OLT');
 assert.equal(A.senal({ nivel: 'caida', motivo: 'fibra', causa: 'LOS' }, detalleCaida).texto, 'Caída · LOS');
 assert.equal(A.senal(null), null);
+
+// El detalle: cada dato con su nombre, y sin los que no están.
+const ficha = { nombre: 'Gómez, Ana', contrato: 391, estado: 'enabled', direccion: 'San Martín 101', referencia: 'Depto 2', telefono: '3476 123456',
+  ubicacion: [-61.15, -32.85], nap: 'NAP-012', puerto: 3, sn: 'HWTC90BCF28A', ip: '10.46.0.7', alta: '2026-12-01',
+  ont: { nivel: 'bien', rx: -21.3, interfaz: '0/15/0', cuando: '2026-12-28T14:00:00Z', ultima_caida: '2026-12-26T14:00:00Z' } };
+assert.deepEqual(A.datosCliente(ficha, undefined, ahora), [['Contrato', '#391'], ['Servicio', 'Habilitado'], ['Cliente desde', '1/12/2026'],
+  ['Teléfono', '3476 123456'], ['Dirección', 'San Martín 101'], ['Referencia', 'Depto 2'], ['Caja NAP', 'NAP-012, puerto 3'], ['Puerto PON', '0/15/0'],
+  ['ONT', 'HWTC90BCF28A'], ['Señal', '-21,3 dBm', 'bien'], ['Última lectura', '11:00'], ['Última caída', '26/12 11:00'], ['IP', '10.46.0.7']]);
+assert.deepEqual(A.datosCliente({ prospecto: true, nombre: 'Carla' }), [['Contrato', 'Cliente nuevo, todavía sin contrato'],
+  ['Teléfono', 'Sin cargar en Wispro'], ['Dirección', 'Sin cargar en Wispro']]);
+assert.deepEqual(A.datosOrden(o(1, '2026-12-28T09:00:00-03:00', { fin: '2026-12-28T10:00:00-03:00', tecnico: 'Franco', creado: '2026-12-20T10:00:00-03:00' }), ahora),
+  [['Tipo', 'Servicio técnico'], ['Estado', 'Pendiente'], ['Técnico', 'Franco'], ['Inicio', '09:00'], ['Fin', '10:00'], ['Cargada', '20/12 10:00']]);
+assert.deepEqual(A.datosReclamo({ estado: 'assigned', categoria: 'Soporte', prioridad: 'high', creado: null, vence: null }, ahora),
+  [['Estado', 'Asignado'], ['Categoría', 'Soporte'], ['Prioridad', 'Alta'], ['Técnico', 'Sin asignar']]);
+
+// La dirección de cada pantalla: la sección y, si se abrió algo, qué.
+assert.deepEqual(A.leerRuta('#ordenes/o1'), { seccion: 'ordenes', id: 'o1' });
+assert.deepEqual(A.leerRuta(''), { seccion: 'ordenes', id: null });
+assert.deepEqual(A.leerRuta('#otra/1'), { seccion: 'ordenes', id: null });
+assert.deepEqual(A.leerRuta('#caidas/%E0%A4%A'), { seccion: 'caidas', id: null });
+assert.deepEqual(A.leerRuta(A.ruta('caidas', '0/1/2:3')), { seccion: 'caidas', id: '0/1/2:3' });
 console.log('app-tecnicos: todo bien');

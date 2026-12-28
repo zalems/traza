@@ -26,14 +26,16 @@ def orden(n, **campos):
     return {"id": U(600 + n), "sequential_id": n, "state": "pending", "result": "not_set", "kind": "technical",
             "description": f"Orden {n}", "ticketable_id": None, "ticketable_type": None, "orderable_id": None,
             "orderable_type": None, "start_at": "2026-12-28T09:00:00.000-03:00", "end_at": "2026-12-28T10:00:00.000-03:00",
-            "employee_id": U(501), "feedbacks": [], **campos}
+            "created_at": "2026-12-20T10:00:00.000-03:00", "employee_id": U(501), "feedbacks": [], **campos}
 
 
 def reclamo(n, **campos):
     return {"id": U(700 + n), "public_id": n, "client_id": None, "contract_id": None, "category_id": U(801),
             "assignable_id": U(501), "title": f"Reclamo {n}", "description": "Sin internet", "state": "assigned",
             "assigned_at": None, "finalized_at": None, "closed_at": None,
+            "priority": "high", "expires_at": "2026-12-30T12:00:00.000-03:00",
             "created_at": "2026-12-27T16:25:16.290-03:00", **campos}
+CATEGORIAS = [{"id": U(801), "name": "Soporte", "level": "low"}]
 
 
 ORDENES = [
@@ -84,11 +86,16 @@ class TecnicosTest(base.IntegracionesTest):
         w["/order/orders"] = coleccion(ORDENES, "status_eq")
         w["/help_desk/issues"] = coleccion(RECLAMOS)
         w["/sale_desk/prospects"] = coleccion(PROSPECTOS)
+        w["/help_desk/categories"] = coleccion(CATEGORIAS)
         w["/sale_desk/leads"] = coleccion(INTERESADOS)
         w["/employees"] = coleccion(EMPLEADOS)
         base_clientes = [dict(c) for c in base.CLIENTES]
         base_clientes[0].update(phone_mobile="+54 9 3476 15-123456", phone="", email="ana@ejemplo.com")
         w["/clients"] = coleccion(base_clientes)
+        contratos = [dict(c) for c in base.CONTRATOS]
+        next(c for c in contratos if c["public_id"] == 391).update(
+            ip="10.46.0.7", start_date="2026-12-01", address_additional_data="Depto 2, portón verde", wifi_password="secreto-wifi")
+        w["/contracts"] = coleccion(contratos)
 
     def red(self, nombre, **kw):
         red = self.ok("POST", "/api/redes", {"nombre": nombre}, status=201)["red"]["id"]
@@ -121,6 +128,15 @@ class TecnicosTest(base.IntegracionesTest):
         self.assertIsNone(por[3]["cliente"])
         self.assertIsNone(por[3]["tecnico"])
 
+    def test_datos_del_detalle(self):
+        d = self.ok("GET", f"/api/tecnicos/agenda?red={self.red('Detalle')}")
+        o = next(x for x in d["ordenes"] if x["numero"] == 1)
+        self.assertEqual(o["creado"], "2026-12-20T10:00:00.000-03:00")
+        c = o["cliente"]
+        self.assertEqual((c["ip"], c["alta"], c["referencia"]), ("10.46.0.7", "2026-12-01", "Depto 2, portón verde"))
+        r = d["reclamos"][0]
+        self.assertEqual((r["categoria"], r["prioridad"], r["vence"]), ("Soporte", "high", "2026-12-30T12:00:00.000-03:00"))
+
     def test_reclamos(self):
         d = self.ok("GET", f"/api/tecnicos/agenda?red={self.red('Reclamos')}")
         self.assertEqual({r["numero"] for r in d["reclamos"]}, {1, 2})  # los cerrados y terminados no
@@ -147,6 +163,7 @@ class TecnicosTest(base.IntegracionesTest):
         self.assertEqual(q("90BCF28A"), [391])
         self.assertEqual(q("san%20martin%20102"), [392])
         self.assertEqual(q("nadie"), [])
+        self.assertEqual(self.pedir("GET", f"/api/tecnicos/clientes?red={red}&q=%235")[0], 200)  # el contrato 5, abierto desde una lista
         d = self.ok("GET", f"/api/tecnicos/clientes?red={red}&q=martin")
         self.assertFalse(d["mas"])
         self.assertEqual(self.pedir("GET", f"/api/tecnicos/clientes?red={red}&q=a")[0], 400)
