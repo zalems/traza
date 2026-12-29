@@ -1,5 +1,20 @@
 # Cambios
 
+## 0.29.0 · 29/12/2026
+
+El WiFi se pide durante el alta y se pone solo. Cambian la API y la app. El APK, la base y nginx no
+cambian. Está probado contra un ACS simulado, y sigue siendo **solo para quien administra**.
+
+- **El técnico deja cargados el nombre y la clave** en cualquier momento del alta, aunque la ONT todavía no
+  esté en el ACS, y puede cerrar la app. Se pueden corregir o sacar.
+- **El servidor busca la ONT en el ACS** cada minuto la primera hora y cada diez después, hasta una semana.
+  Cuando aparece en línea le pone el WiFi, comprueba que haya quedado y lo muestra en la app.
+- Si el ACS no toma el cambio, prueba hasta tres veces. Si la ONT no acepta esos datos, dice por qué.
+- Como todavía no se sabe el modelo, para dejarlo cargado la clave lleva letras y números, con una mayúscula,
+  una minúscula y un número.
+- La clave queda en `data/wifi-espera.json`, que solo lee el servicio, hasta que se pone; ahí se borra.
+- Asignar el WisproBOX al contrato sigue siendo a mano en Wispro.
+
 ## 0.28.0 · 29/12/2026
 
 Cargar el cliente y el contrato de una instalación desde la app de los técnicos. Cambian la API y la app.

@@ -45,7 +45,7 @@ let falla = false;
 let sinSenal = false;
 const [fotos, subidas, escritos] = [[], [], []];
 let altas = { habilitado: false, altas: [], errores: [] };
-let wifi = { estado: 'no_esta', redes: [], una_sola: false, haciendo: false, falla: null, confirmado: null };
+let wifi = { estado: 'sin_ont', espera: null, solo: null, reglas: 'Clave de 8 a 63 letras y números.', redes: [], una_sola: false, haciendo: false, falla: null, confirmado: null };
 let contrato = null; // lo que contesta el servidor del interesado de la orden 3
 let respuestas = []; // y lo que contesta al cargarlo
 let alta = null; // lo que contesta el servidor del contrato 957
@@ -83,7 +83,9 @@ async function pagina(ancho = 390, claro = false) {
     if (u.pathname === '/api/tecnicos/contrato') return json(200, contrato);
     if (u.pathname === '/api/tecnicos/wifi' && metodo === 'POST') {
       escritos.push([u.pathname, route.request().postDataJSON()]);
-      wifi = { ...wifi, haciendo: true, falla: null };
+      const d = escritos.at(-1)[1];
+      if (wifi.estado === 'listo') wifi = { ...wifi, haciendo: true, falla: null, solo: null };
+      else wifi = { ...wifi, espera: d.cancelar ? null : { nombre: d.nombre, nombre5: d.nombre5 ?? d.nombre, desde: 1 } };
       return json(202, { haciendo: true });
     }
     if (u.pathname === '/api/tecnicos/wifi') return json(200, wifi);
@@ -342,6 +344,9 @@ await v.waitForSelector('#alta li[data-estado=haciendo]');
 const pedida = escritos.at(-1);
 comprobar(pedida[0] === '/api/tecnicos/alta' && pedida[1].contrato === 957 && pedida[1].serie === 'HWTC11112222' && pedida[1].interfaz === '0/15/0' && !('mac' in pedida[1]), 'manda la ONT elegida');
 comprobar(await v.locator('#seguir').count() === 0 && await v.locator('#su-orden a').count() === 0, 'mientras trabaja no se puede tocar otra vez ni cerrar la orden');
+await v.fill('#wifi-nombre', 'Casa');
+await v.fill('#wifi-clave', 'Clave12');
+comprobar(!/WisproBOX/.test(await v.textContent('#wifi')), 'el WiFi ya se puede ir cargando durante el alta');
 Object.assign(alta, { paso: 'mac', haciendo: 'mac', ont: { serie: 'HWTC11112222', interfaz: '0/15/0', numero: '7' } });
 await v.waitForFunction(() => document.querySelectorAll('#alta li[data-estado=hecho]').length === 2, null, { timeout: 12000 });
 comprobar(!/null|undefined|false|NaN/.test(await v.textContent('#alta')), 'el avance se ve solo');
@@ -368,17 +373,32 @@ await v.screenshot({ path: `${CAPTURAS}app-alta-lista.png`, fullPage: true });
 comprobar(!/null|undefined|false|NaN/.test(await v.textContent('body')), 'sin valores sueltos en el alta');
 
 // El WiFi, al terminar el alta.
-comprobar(/asignale el WisproBOX/.test(await v.textContent('#wifi')), 'dice cómo poner la ONT en el ACS');
+wifi = { ...wifi, estado: 'no_esta', reglas: 'Clave de 8 a 63 letras y números, con una mayúscula, una minúscula y un número.' };
+await v.click('#actualizar');
+await v.waitForFunction(() => /asignale el WisproBOX/.test(document.querySelector('#wifi').textContent));
+comprobar(await v.inputValue('#wifi-nombre') === 'Casa' && await v.inputValue('#wifi-clave') === 'Clave12', 'lo escrito durante el alta sigue ahí, y dice cómo poner la ONT en el ACS');
 await v.screenshot({ path: `${CAPTURAS}app-wifi-falta.png`, fullPage: true });
-wifi = { ...wifi, estado: 'listo', reglas: 'De 8 a 63 caracteres, con un número y una mayúscula.', ont: { en_linea: true, visto: enHoras(0), tomo_la_ip: true }, redes: [{ banda: '2.4', nombre: 'HUAWEI-1', activa: true, principal: true }, { banda: '2.4', nombre: 'Visitas', activa: false, principal: false },
-  { banda: '5', nombre: 'HUAWEI-1-5G', activa: true, principal: true }] };
-await v.click('text=Buscar de nuevo');
+await v.fill('#wifi-clave', 'Clave1234');
+await v.click('#cambiar-wifi');
+await v.waitForSelector('#cancelar-wifi');
+comprobar(JSON.stringify(escritos.at(-1)[1]) === JSON.stringify({ red: 2, contrato: 957, nombre: 'Casa', clave: 'Clave1234' }) && /podés cerrar la app/.test(await v.textContent('#wifi')) && !/Clave1234/.test(await v.content()), 'el WiFi queda cargado para cuando aparezca');
+await v.screenshot({ path: `${CAPTURAS}app-wifi-espera.png`, fullPage: true });
+await v.click('text=Corregirlo');
+comprobar(await v.inputValue('#wifi-nombre') === 'Casa' && await v.inputValue('#wifi-clave') === '', 'se puede corregir');
+await v.click('#wifi >> text=Volver');
+await v.click('#cancelar-wifi');
 await v.waitForSelector('#wifi-nombre');
+comprobar(escritos.at(-1)[1].cancelar === true, 'o sacarlo');
+wifi = { ...wifi, estado: 'listo', solo: { nombre: 'Casa', falla: null, confirmado: true, cuando: Math.floor(Date.now() / 1000) }, reglas: 'De 8 a 63 caracteres, con un número y una mayúscula.', ont: { en_linea: true, visto: enHoras(0), tomo_la_ip: true }, redes: [{ banda: '2.4', nombre: 'HUAWEI-1', activa: true, principal: true }, { banda: '2.4', nombre: 'Visitas', activa: false, principal: false },
+  { banda: '5', nombre: 'HUAWEI-1-5G', activa: true, principal: true }] };
+await v.click('#actualizar');
+await v.waitForFunction(() => /se puso solo/.test(document.querySelector('#wifi').textContent));
+await v.screenshot({ path: `${CAPTURAS}app-wifi-solo.png`, fullPage: true });
 comprobar(/HUAWEI-1-5G/.test(await v.textContent('#wifi')) && !/Visitas/.test(await v.textContent('#wifi')), 'las redes prendidas de la ONT');
 await v.fill('#wifi-nombre', 'Casa Ríos');
 await v.fill('#wifi-clave', 'corta');
 await v.click('#cambiar-wifi');
-comprobar(escritos.at(-1)[0] !== '/api/tecnicos/wifi' && /de 8 a 63/.test(await v.textContent('#aviso-wifi')), 'una clave corta no se manda');
+comprobar(escritos.at(-1)[1].cancelar === true && /de 8 a 63/.test(await v.textContent('#aviso-wifi')), 'una clave corta no se manda');
 await v.fill('#wifi-clave', 'Clave1234');
 await v.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 await v.waitForTimeout(400);
