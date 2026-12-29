@@ -35,12 +35,17 @@ class ContratosTest(altas.AltasTest):
         self.clientes = [{"id": U(4000 + c["public_id"]), "public_id": c["public_id"], "name": f"Cliente {c['public_id']}",
                           "national_identification_number": str(20000000 + c["public_id"]), "phone_mobile": f"+54 9 3476 15-000{c['public_id']}"}
                          for c in self.contratos]
+        for c in self.clientes:
+            c.update(kind_person="physical", vat_condition="final_consumer")
+        self.clientes[0]["vat_condition"] = "registered"
         self.prospecto = {**tecnicos.PROSPECTOS[0], "services": [{"kind": "plan", "serviceable_type": "Plan", "serviceable_id": U(971), "invoicing_discount_id": None}]}
         self.libres = ["10.46.0.40", "10.46.0.75", "10.46.0.76"]
-        self.falla, self.ignora = {}, set()
+        self.falla, self.ignora, self.ignora_cliente = {}, set(), set()
         lista = lambda f: lambda q, h: (200, {"status": 200, "meta": {}, "data": [dict(x) for x in f()]})
         r["/contracts"], r["/clients"], r["/plans"] = lista(lambda: self.contratos), lista(lambda: self.clientes), lista(lambda: PLANES)
         r["/sale_desk/prospects"] = lista(lambda: [self.prospecto, *tecnicos.PROSPECTOS[1:]])
+        r[f"/sale_desk/prospects/{PROSPECTO}"] = lambda q, h: (200, {"status": 200, "data": dict(self.prospecto)})
+        self.addCleanup(lambda: r.pop(f"/sale_desk/prospects/{PROSPECTO}", None))
         r[f"/mikrotiks/{MIKROTIK}/free_ips"] = lambda q, h: (200, self.libres if q.get("ip_cont") == ["10.46.0."] else [])
         e[("POST", "/clients")] = self.crear_cliente
         e[("POST", "/contracts")] = self.crear_contrato
@@ -51,13 +56,17 @@ class ContratosTest(altas.AltasTest):
     @staticmethod
     def dado(n):
         return {**altas.Laboratorio.contrato(n), **FIJOS, "client_id": U(4000 + n), "ont_id": U(5000 + n), "ont_serial_number": f"48575443AAAA0{n}",
-                "mac_address": f"48:27:C5:00:0{n // 100}:{n % 100:02d}", "address_city": "Carcarañá", "address_state": "Santa Fe", "address_country": "AR"}
+                "mac_address": f"48:27:C5:00:0{n // 100}:{n % 100:02d}", "address_city": "Carcarañá", "address_state": "Santa Fe", "address_country": "AR",
+                "latitude": "-32.8560", "longitude": "-61.1500"}
 
     def crear_cliente(self, d):
         if self.falla.get("cliente") == "rechaza":
             return 200, {"status": 400, "message": "Invalid record", "errors": {"national_identification_number": ["taken"]}}
-        c = {"id": U(6001), "public_id": 1200, **d}
+        c = {"id": U(6001), "public_id": 1200, **{k: v for k, v in d.items() if k not in self.ignora_cliente}}
         self.clientes.append(c)
+        self.wispro.rutas[f"/clients/{U(6001)}"] = lambda q, h: (200, {"status": 200, "data": dict(c)})
+        self.wispro.escrituras[("PUT", f"/clients/{U(6001)}")] = lambda d: ((400, {"message": "no"}) if self.falla.get("editar") else
+                                                                            (c.update(d), (200, {"status": 200, "data": dict(c)}))[1])
         return (500, {"message": "Server error"}) if self.falla.get("cliente") == "contesta mal" else (200, {"status": 200, "data": c})
 
     def crear_contrato(self, d):
@@ -75,7 +84,8 @@ class ContratosTest(altas.AltasTest):
     def vincular(self, d):
         if self.falla.get("vinculo"):
             return 500, {"message": "Server error"}
-        self.prospecto.update(d["prospect"])
+        if not self.falla.get("vinculo callado"):
+            self.prospecto.update(d["prospect"])
         return 200, {"status": 200, "data": self.prospecto}
 
     DATOS = {"nombre": "Suárez Carla", "documento": "30.111.222", "telefono": "3476 400111", "calle": "Belgrano", "numero": "1250",
@@ -94,7 +104,8 @@ class ContratosTest(altas.AltasTest):
         d = self.datos()
         self.assertEqual((d["contrato"], d["impide"]), (None, None))
         self.assertEqual(d["datos"], {"nombre": "Suárez Carla", "documento": "30111222", "telefono": "3476 400111", "calle": "Belgrano",
-                                      "numero": "1250", "ciudad": "Carcarañá", "plan": U(971)})
+                                      "numero": "1250", "ciudad": "Carcarañá", "plan": U(971), "correo": "carla@ejemplo.com", "persona": "physical",
+                                      "iva": "final_consumer"})
         self.assertEqual([p["nombre"] for p in d["planes"]], ["PLAN FULL 20 M", "PLAN PREMIUM 50 M"])  # los que se usan y el que pidió
         self.assertEqual(self.wispro.escritos, [])
 
@@ -115,6 +126,107 @@ class ContratosTest(altas.AltasTest):
         self.assertEqual(orden["cliente"]["contrato"], 968)
         self.assertEqual(self.cargar()[1]["contrato"], 968)  # otro toque no carga otro
         self.assertEqual(self.posts(), ["/clients", "/contracts"])
+
+    # --- la orden de un alta que ya se hizo
+
+    def orden(self):
+        api.Handler.integraciones._cache.clear()
+        a = self.ok("GET", f"/api/tecnicos/agenda?red={self.r}&refrescar=1")
+        return next(o for o in a["ordenes"] if o["id"] == ORDEN)
+
+    def test_wispro_dice_que_si_pero_no_vincula(self):
+        self.falla["vinculo callado"] = True
+        code, d = self.cargar()
+        self.assertEqual((code, len(d["avisos"])), (201, 1))
+        self.assertIn("Mesa de ventas", d["avisos"][0])
+        c = self.orden()["cliente"]  # la app igual sabe que ya tiene contrato
+        self.assertEqual((c["contrato"], c["vinculado"]), (968, False))
+
+    def test_la_oficina_hizo_el_contrato_aparte(self):
+        self.prospecto["created_at"] = "2026-12-28T10:00:00.000-03:00"
+        self.clientes[1]["name"] = "CARLA, Suarez"
+        self.contratos[1]["created_at"] = "2026-12-20T10:00:00.000-03:00"
+        self.assertIsNone(self.orden()["cliente"]["contrato"])  # uno de antes no es el de esta alta
+        self.contratos[1]["created_at"] = "2026-12-29T09:00:00.000-03:00"
+        c = self.orden()["cliente"]
+        self.assertEqual((c["contrato"], c["vinculado"]), (941, False))
+        self.assertEqual((self.datos()["contrato"], self.cargar()[1]["contrato"]), (941, 941))
+        self.assertEqual(self.wispro.escritos, [])
+        self.contratos[2].update(created_at="2026-12-29T09:00:00.000-03:00", client_id=U(4941))
+        self.assertIsNone(self.orden()["cliente"]["contrato"])  # con dos no se adivina
+
+    def test_al_cerrar_la_orden_se_vincula(self):
+        self.prospecto["created_at"] = "2026-12-28T10:00:00.000-03:00"
+        self.clientes[1]["national_identification_number"] = "30.111.222"
+        self.contratos[1]["created_at"] = "2026-12-29T09:00:00.000-03:00"
+        fin = ("PATCH", f"/order/orders/{ORDEN}/finalize")
+        self.wispro.escrituras[fin] = lambda d: (200, {"status": 200, "data": {}})
+        self.addCleanup(lambda: self.wispro.escrituras.pop(fin, None))
+        cerrar = lambda: self.pedir("POST", "/api/tecnicos/terminar", {"red": self.r, "orden": ORDEN, "resultado": "success", "texto": "Instalado"})[0]
+        self.assertEqual(cerrar(), 200)
+        self.assertEqual(self.wispro.escritos[0], ("PATCH", f"/sale_desk/prospects/{PROSPECTO}", {"prospect": {"contract_id": self.contratos[1]["id"]}}))
+        self.assertEqual(self.rutas_escritas()[1], fin)
+        self.wispro.escritos.clear()
+        self.prospecto["contract_id"] = None
+        self.falla["vinculo"] = True
+        self.assertEqual(cerrar(), 200)  # si no se puede vincular, la orden se cierra igual
+
+    # --- un alta desde cero
+
+    PUNTO = {"latitud": -32.8571, "longitud": -61.1540}
+
+    def nueva(self, **mas):
+        return self.pedir("POST", "/api/tecnicos/contrato", {"red": self.r, "nueva": True, **self.DATOS, "correo": "carla@ejemplo.com",
+                                                             "persona": "physical", "iva": "final_consumer", **self.PUNTO, **mas})
+
+    def test_nueva_lo_que_pide(self):
+        d = self.ok("GET", f"/api/tecnicos/contrato?red={self.r}&nueva=1")
+        self.assertEqual((d["contrato"], d["impide"]), (None, None))
+        self.assertEqual(d["datos"], {"nombre": "", "documento": "", "telefono": "", "correo": "", "calle": "", "numero": "", "ciudad": "Carcarañá",
+                                      "plan": None, "persona": "physical", "iva": "final_consumer"})
+        self.assertEqual(d["opciones"], {"persona": ["physical"], "iva": ["final_consumer", "registered"]})
+        self.assertEqual(len(d["planes"]), 1)
+
+    def test_nueva_carga_todo_sin_interesado(self):
+        self.assertEqual(self.nueva(plan=U(970)), (201, {"contrato": 968, "avisos": []}))
+        self.assertEqual(self.posts(), ["/clients", "/contracts"])
+        self.assertEqual(len(self.wispro.escritos), 2)  # ni lead ni prospecto
+        cliente, contrato = self.wispro.escritos
+        self.assertEqual(cliente[2], {"name": "Suárez Carla", "national_identification_number": "30111222", "phone_mobile": "3476 400111", "email": "carla@ejemplo.com",
+                                      "kind_person": "physical", "vat_condition": "final_consumer", "street": "Belgrano", "number": "1250",
+                                      "city": "Carcarañá", "state": "Santa Fe", "latitude": "-32.8571", "longitude": "-61.154"})
+        self.assertEqual((contrato[2]["latitude"], contrato[2]["ip"], contrato[2]["plan_id"]), ("-32.8571", "10.46.0.75", U(970)))
+        self.assertEqual(self.ver(968)["paso"], "ont")
+        self.assertEqual(self.nueva(plan=U(970))[1]["contrato"], 968)  # otro toque no carga otro
+        self.assertEqual(self.posts(), ["/clients", "/contracts"])
+        self.contratos[-1]["ont_id"] = U(1)  # ya instalada: otro contrato de la misma persona se pregunta
+        self.assertEqual(self.nueva(plan=U(970))[1]["parecidos"][0]["contratos"], [968])
+
+    def test_nueva_se_retoma(self):
+        self.falla["contrato"] = "rechaza"
+        self.assertEqual(self.nueva(plan=U(970))[0], 502)
+        self.falla.clear()
+        self.assertEqual(self.nueva(plan=U(970))[0], 201)
+        self.assertEqual(self.posts(), ["/clients", "/contracts", "/contracts"])
+
+    def test_nueva_datos_mal(self):
+        for mal, dice in (({"latitud": None}, "ubicación"), ({"latitud": 99}, "ubicación"), ({"latitud": -34.6, "longitud": -58.4}, "lejos"),
+                          ({"correo": "carla"}, "correo"), ({"iva": "cualquiera"}, "IVA"), ({"persona": 3}, "persona"), ({"plan": U(1)}, "plan")):
+            code, d = self.nueva(**{"plan": U(970), **mal})
+            self.assertEqual(code, 400, mal)
+            self.assertIn(dice, d["error"])
+        self.assertEqual(self.nueva(plan=U(970), correo="")[0], 201)  # el correo puede faltar
+
+    def test_nueva_completa_lo_que_wispro_no_tomo(self):
+        self.ignora_cliente = {"vat_condition", "email"}
+        self.assertEqual(self.nueva(plan=U(970)), (201, {"contrato": 968, "avisos": []}))
+        self.assertIn(("PUT", f"/clients/{U(6001)}", {"email": "carla@ejemplo.com", "vat_condition": "final_consumer"}), self.wispro.escritos)
+
+    def test_nueva_avisa_lo_que_no_quedo(self):
+        self.ignora_cliente, self.falla["editar"] = {"vat_condition"}, True
+        code, d = self.nueva(plan=U(970))
+        self.assertEqual((code, d["contrato"], len(d["avisos"])), (201, 968, 1))
+        self.assertIn("condición de IVA", d["avisos"][0])
 
     def test_datos_mal(self):
         for mal, dice in (({"nombre": " "}, "nombre"), ({"documento": "12"}, "documento"), ({"telefono": "123"}, "teléfono"), ({"calle": ""}, "calle"),
