@@ -379,6 +379,10 @@ await v.selectOption('#nap', 'nap89');
 await v.click('#guardar-nap');
 await v.waitForFunction(() => /Caja NAP: NAP-089/.test(document.querySelector('#alta').textContent));
 comprobar(escritos.at(-1)[1].nap === 'nap89', 'la caja NAP');
+alta.tomo_la_ip = true;
+await v.click('#actualizar');
+await v.waitForFunction(() => /ya tomó su IP\. Comprobá/.test(document.querySelector('#alta').textContent));
+comprobar(true, 'dice si la ONT ya tomó la IP');
 await v.screenshot({ path: `${CAPTURAS}app-alta-lista.png`, fullPage: true });
 comprobar(!/null|undefined|false|NaN/.test(await v.textContent('body')), 'sin valores sueltos en el alta');
 

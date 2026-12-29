@@ -10,6 +10,10 @@ El APK, la base y nginx no cambian. Sigue siendo **solo para quien administra**.
   la que traiga Wispro o la que se escriba a mano.
 - **ONT reutilizada:** si su MAC quedó en otro contrato, la app dice en cuál, de quién es y si está activo.
   Con un toque se saca de ahí y el alta sigue. Sin ese toque no se cambia el otro contrato.
+- **La app dice cuándo la ONT tomó la IP del contrato**, según la OLT.
+- **Pedir el ACS en el alta:** antes de autorizar la ONT, carga en el contrato el perfil TR-069 que la lleva al ACS
+  (Wispro no deja hacerlo después). Se prende con `"perfil"` en `data/acs.json`. Si Wispro no autoriza la ONT, el
+  próximo intento va sin el perfil. Falta ver en un alta real que con eso aparezca en el ACS.
 - Una MAC escrita a mano solo se puede sacar de un contrato deshabilitado: puede ser un error de tipeo.
 
 ## 0.29.0 · 29/12/2026

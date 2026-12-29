@@ -3,6 +3,7 @@
 import { pasosAlta } from './agenda.js';
 
 const CADA_MS = 5000;
+const IP_MS = 20000; // mientras la ONT no toma su IP
 const $ = (id) => document.getElementById(id);
 const SENAL = { hecho: '✓', haciendo: '…', sigue: '→', falta: '' };
 const DICE = { hecho: 'hecho', haciendo: 'en curso', sigue: 'sigue este', falta: 'pendiente' };
@@ -51,6 +52,7 @@ export function armarAlta({ pedir, el, fichaCliente, alCambiar, alVer }) {
 
   function loQueSigue() {
     if (alta.paso === 'datos') return [el('p', { class: 'gris' }, 'Completá el contrato en Wispro y tocá «Actualizar».')];
+    if (alta.paso === 'listo' && alta.tomo_la_ip) return [el('p', { class: 'aviso bueno' }, 'Listo: la ONT ya tomó su IP. Comprobá que navega.')];
     if (alta.paso === 'listo') return [el('p', { class: 'aviso bueno' }, 'Listo. Ahora comprobá que la ONT navega: puede tardar hasta diez minutos en tomar la IP. Si no toma, reiniciala.')];
     if (alta.paso === 'ont') {
       return [onts && !onts.length && el('p', { class: 'aviso' }, 'La OLT no ve ninguna ONT sin autorizar. Fijate que esté prendida y con la fibra conectada, y buscá de nuevo.'),
@@ -114,6 +116,7 @@ export function armarAlta({ pedir, el, fichaCliente, alCambiar, alVer }) {
     dibujar();
     clearTimeout(reloj);
     if (alta?.haciendo) reloj = setTimeout(leer, CADA_MS);
+    else if (alta?.paso === 'listo' && alta.tomo_la_ip === false) reloj = setTimeout(leer, IP_MS);
   }
 
   async function buscar() {

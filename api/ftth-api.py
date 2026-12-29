@@ -3303,20 +3303,21 @@ def mac_canonica(valor):
     return ":".join(t[i:i + 2] for i in range(0, 12, 2))
 
 
-def mac_de_la_wan(eq: dict, c: dict):
-    """La MAC de la WAN de la ONT de un contrato, según la OLT; None si no la da o si en ese lugar hay otra ONT."""
+def wan_de_la_ont(eq: dict, c: dict):
+    """(MAC, IP) de la WAN que Wispro creó en la ONT de un contrato, según la OLT; (None, None) si en ese lugar hay otra ONT.
+    Medido el 29/12/2026: con esa MAC en el contrato, la ONT toma la IP del contrato. Una ONT con una WAN de antes
+    puede tener otra MAC, que es la que figura en algunos contratos cargados a mano."""
     lugar, n = (interfaz_pon(c.get("interface_gpon")) or "").split("/"), str(c.get("ont_number") or "")
     sn = sn_canonico(c.get("ont_serial_number"))
     if len(lugar) != 3 or not n.isdigit() or not sn:
-        return None
+        return None, None
     marco, placa, puerto = (int(x) for x in lugar)
-    indice = f"{0xFA000000 + (marco << 19) + (placa << 13) + (puerto << 8)}.{int(n)}"
+    ont = f"{0xFA000000 + (marco << 19) + (placa << 13) + (puerto << 8)}.{int(n)}"
     with Snmp(eq["host"], eq["snmp"]["puerto"], eq["snmp"]["community"], plazo=10) as s:
-        suya = [v for i, v in s.recorrer(f"{HW_ONT_CONFIG}.3.{indice.split('.')[0]}", crudo=True) if i == indice.split(".")[1]]
-        if not suya or sn_canonico(suya[0].hex()) != sn:
-            return None
-        macs = [v for i, v in s.recorrer(f"{HW_ONT_IP}.4.{indice}", crudo=True) if i == "0"]
-    return mac_canonica(macs[0].hex()) if macs else None
+        serie, mac, ip = s._pedir(0xA0, [f"{HW_ONT_CONFIG}.3.{ont}", f"{HW_ONT_IP}.4.{ont}.0", f"{HW_ONT_IP}.2.{ont}.0"])
+    if serie[1] != 0x04 or sn_canonico(serie[2].hex()) != sn:
+        return None, None
+    return mac_canonica(mac[2].hex()) if mac[1] == 0x04 else None, snmp_valor(ip[1], ip[2]) if ip[1] == 0x40 else None
 
 
 def faltan_alta(c: dict) -> list:
@@ -4094,7 +4095,7 @@ HW_PON_TRAFICO = "1.3.6.1.4.1.2011.6.128.1.1.4.21.1"
 HW_PON_OPTICA = HW_XPON + ".23.1"  # hwGponOltOpticsDdmInfoTable (ifIndex): 1 °C, 2 tensión (0,01 V), 3 corriente (mA), 4 emite (0,01 dBm)
 HW_ONT_CONFIG = HW_XPON + ".43.1"  # hwGponDeviceOntConfigInfoTable (ifIndex.ONT): 3 serie, 9 descripción
 HW_ONT_CONTROL = HW_XPON + ".46.1"  # hwGponDeviceOntControlInfoTable: 15 estado (1 en línea), 20 distancia (m), 23 última caída, 24 causa
-HW_ONT_IP = HW_XPON + ".49.1"  # hwGponDeviceOntIpConfigInfoTable (ifIndex.ONT.WAN): 4 MAC de la WAN
+HW_ONT_IP = HW_XPON + ".49.1"  # hwGponDeviceOntIpConfigInfoTable (ifIndex.ONT.WAN): 2 IP, 4 MAC
 HW_ONT_OPTICA = HW_XPON + ".51.1"  # hwGponDeviceOntOpticalDdmInfoTable: 4 recibe (0,01 dBm)
 CAUSAS_HUAWEI = {1: "LOS", 2: "LOSi/LOBi", 3: "LOFi", 4: "SFi", 5: "LOAi", 6: "LOAMi", 7: "deactive ONT fails",
                  8: "deactive ONT success", 9: "reset ONT", 10: "re-register ONT", 11: "pop up fail", 13: "dying-gasp",
@@ -5817,7 +5818,10 @@ class Integraciones:
         aca = d["ubicacion"]
         cerca = sorted((haversine_m(aca, u), texto_corto(n.get("name"), 80) or "", n["id"]) for n in dw.naps
                        for u in [ubicacion(n.get("latitude"), n.get("longitude"))] if u) if aca else []
-        return {"id": c["id"], "cliente": FichasTecnicos(dw, None).contrato(c), "paso": self._paso_alta(c, self._registro_altas().get(f"{red_id}/{c['id']}")),
+        paso = self._paso_alta(c, self._registro_altas().get(f"{red_id}/{c['id']}"))
+        ip = self._wan_de_olt(red_id, c)[1] if paso == "listo" else None
+        return {"id": c["id"], "cliente": FichasTecnicos(dw, None).contrato(c), "paso": paso,
+                "tomo_la_ip": ip == str(c.get("ip")).split("/")[0] if ip else None,  # None: la OLT no lo dice
                 "faltan": faltan_alta(c), "haciendo": marcha.get("haciendo"), "falla": marcha.get("falla"),
                 "ont": {"serie": texto_corto(c.get("ont_serial_number"), 40), "interfaz": interfaz_pon(c.get("interface_gpon")),
                         "numero": texto_corto(c.get("ont_number"), 10)} if c.get("ont_id") else None,
@@ -5925,13 +5929,13 @@ class Integraciones:
                 parar(f"Wispro no autorizó la ONT: {dicho}.")
         marcha["haciendo"] = "mac"
         if not c.get("mac_address") and mac:
-            self._cargar_mac(w, cid, mac, mac == self._mac_de_olt(red_id, c), sacar_de, marcha, parar)
+            self._cargar_mac(w, cid, mac, mac == self._wan_de_olt(red_id, c)[0], sacar_de, marcha, parar)
         fin = time.monotonic() + (30 if mac else ALTA_ESPERA_MAC)
         while not (c := self._releer(w, cid)).get("mac_address"):
             if time.monotonic() > fin:
                 parar("Ni la OLT ni Wispro muestran todavía la MAC de la WAN. Fijate que la ONT esté prendida y probá de nuevo, o cargá la MAC a mano.")
             # La da la OLT apenas la ONT levanta la WAN; Wispro demora más, y no la carga si está en otro contrato.
-            if not mac and (mac := self._mac_de_olt(red_id, c)):
+            if not mac and (mac := self._wan_de_olt(red_id, c)[0]):
                 self._cargar_mac(w, cid, mac, True, sacar_de, marcha, parar)
                 fin = time.monotonic() + 30
                 continue
@@ -5957,17 +5961,18 @@ class Integraciones:
         log.info("contrato %s: perfil TR-069 cargado antes de autorizar la ONT", c.get("public_id"))
         return True
 
-    def _mac_de_olt(self, red_id: int, c: dict):
+    def _wan_de_olt(self, red_id: int, c: dict):
+        """(MAC, IP) de la WAN según la OLT que tenga esa ONT; (None, None) si no se sabe."""
         for eq in self.equipos(red_id):
             if self.se_lee(eq):
                 try:
-                    mac = mac_de_la_wan(eq, c)
+                    wan = wan_de_la_ont(eq, c)
                 except IntegracionError as err:  # queda lo que traiga Wispro
-                    log.info("la OLT %s no dio la MAC del contrato %s: %s", eq["nombre"], c.get("public_id"), err)
+                    log.info("la OLT %s no dio la WAN del contrato %s: %s", eq["nombre"], c.get("public_id"), err)
                     continue
-                if mac:
-                    return mac
-        return None
+                if any(wan):
+                    return wan
+        return None, None
 
     def _cargar_mac(self, w, cid: str, mac: str, de_la_olt: bool, sacar_de, marcha: dict, parar):
         """Pone la MAC en el contrato. Si está en otros, la saca solo del que se dio permiso (`sacar_de`)."""

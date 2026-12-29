@@ -244,6 +244,15 @@ class AltasTest(tecnicos.TecnicosTest):
         self.assertEqual((d["paso"], d["falla"], d["mac"]), ("listo", None, MAC))
         self.assertIn(("PUT", f"/contracts/{U(3957)}", {"mac_address": MAC}), self.wispro.escritos)
 
+    def test_la_olt_dice_si_tomo_la_ip(self):
+        olt = self.con_olt()
+        self.lab.contratos[957].update(ont_id=U(990), ont_serial_number=SERIE, interface_gpon="0/15/11", ont_number="5", mac_address=MAC)
+        for ip, dice in ((None, None), ("0.0.0.0", False), ("10.46.0.57", True)):
+            olt.onts[self.indice]["ip"] = ip
+            self.assertEqual(self.ver()["tomo_la_ip"], dice)
+        olt.cerrar()
+        self.assertIsNone(self.ver()["tomo_la_ip"])
+
     def test_la_olt_la_da_un_rato_despues(self):
         olt = self.con_olt(mac=None)
         threading.Timer(0.4, lambda: olt.onts[self.indice].update(macs={0: MAC})).start()

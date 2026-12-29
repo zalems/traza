@@ -216,6 +216,9 @@ class OltFalsa:
                 if not con_modulo:
                     valor = SIN_DATO
                 poner(f"{XPON}.23.1.{col}.{ifindex}", entero(valor))
+        for indice, o in onts.items():
+            if o.get("ip"):
+                poner(f"{XPON}.49.1.2.{indice}.0", (0x40, bytes(int(x) for x in o["ip"].split("."))))
         total = sum(1 for o in onts.values() if o["en_linea"])
         for n, (ifindex, slot, puerto) in enumerate(self.eth):
             arriba = n == self.subida
