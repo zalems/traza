@@ -99,6 +99,8 @@ class WifiTest(altas.AltasTest):
         self.ruta_acs = os.path.join(os.path.dirname(self.config), "acs.json")
         self.guardar(self.acs.url)
         self.addCleanup(lambda: os.path.exists(self.ruta_acs) and os.unlink(self.ruta_acs))
+        self.ruta_espera = os.path.join(os.path.dirname(self.config), "wifi-espera.json")
+        self.addCleanup(lambda: os.path.exists(self.ruta_espera) and os.unlink(self.ruta_espera))
         self.lab.contratos[957].update(ont_id=U(990), ont_serial_number=SN, mac_address=altas.MAC)
 
     def guardar(self, url, huella=None):
@@ -211,9 +213,134 @@ class WifiTest(altas.AltasTest):
     def test_no_esta_en_el_acs(self):
         self.acs.esta = False
         self.assertEqual(self.ver_wifi()["estado"], "no_esta")
-        self.assertEqual(self.cambiar()[0], 409)
         self.assertEqual(self.ver_wifi(958)["estado"], "sin_ont")
         self.assertEqual(self.parches(), [])
+
+    # --- el WiFi que se deja cargado hasta que la ONT aparezca en el ACS
+    def dejar(self, **mas):
+        self.acs.esta = False
+        return self.cambiar(**{"nombre": "Casa Rios", **mas})
+
+    def vuelta(self, falta=0):
+        api.Handler.integraciones.poner_wifi_en_espera(time.time() + falta)
+
+    def guardado(self):
+        with open(self.ruta_espera, encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_se_deja_cargado_y_se_pone_solo(self):
+        with self.assertLogs(api.log, "INFO") as reg:
+            code, d = self.dejar()
+            self.assertEqual((code, d), (202, {"haciendo": False, "espera": True}))
+            d = self.ver_wifi()
+            self.assertEqual((d["estado"], d["espera"]["nombre"], d["solo"]), ("no_esta", "Casa Rios", None))
+            self.assertEqual(os.stat(self.ruta_espera).st_mode & 0o777, 0o600)
+            self.vuelta()
+            self.assertEqual(self.parches(), [])
+            self.acs.esta = True
+            self.ver_wifi()  # al verla la app, no espera a su turno
+            self.vuelta()
+        self.assertEqual([p[1] for p in self.parches()], [{"ssid": "Casa Rios", "password": "Clave1234"}] * 2)
+        d = self.ver_wifi()
+        self.assertIsNone(d["espera"])
+        self.assertEqual((d["solo"]["nombre"], d["solo"]["falla"], d["solo"]["confirmado"]), ("Casa Rios", None, True))
+        self.assertNotIn("Clave1234", self.guardado() + "".join(reg.output) + str(d))  # puesta, la clave no se guarda más
+        self.vuelta(9999)
+        self.assertEqual(len(self.parches()), 2)
+
+    def test_antes_de_autorizar_la_ont(self):
+        self.assertEqual(self.dejar(contrato=958)[0], 202)
+        self.vuelta()
+        self.assertEqual(self.ver_wifi(958)["espera"]["nombre"], "Casa Rios")
+        self.lab.contratos[958].update(ont_id=U(990), ont_serial_number=SN)
+        self.acs.esta = True
+        self.vuelta(9999)
+        self.assertTrue(self.ver_wifi(958)["solo"]["confirmado"])
+
+    def test_sigue_despues_de_reiniciar(self):
+        self.dejar()
+        self.acs.esta = True
+        api.Integraciones(self.config).poner_wifi_en_espera(time.time())
+        self.assertEqual(len(self.parches()), 2)
+
+    def test_en_espera_no_insiste(self):
+        self.dejar()
+        buscadas = []
+        ver = self.acs.rutas["/api/v2/devices/views/natural"]
+        self.acs.rutas["/api/v2/devices/views/natural"] = lambda q, h: (buscadas.append(1), ver(q, h))[1]
+        for _ in range(4):
+            self.vuelta()
+        uno = len(buscadas)
+        self.vuelta(api.ESPERA_CADA + 1)
+        self.assertEqual(len(buscadas), uno * 2)
+        self.vuelta(7200)
+        self.vuelta(7200 + api.ESPERA_CADA + 1)  # pasada la primera hora, mira menos seguido
+        self.assertEqual(len(buscadas), uno * 3)
+
+    def test_en_espera_sin_conexion_o_sin_redes(self):
+        self.dejar()
+        self.acs.esta, self.acs.en_linea = True, False
+        self.vuelta()
+        self.acs.en_linea, redes = True, dict(self.acs.wifi)
+        self.acs.wifi.clear()  # recién aparecida, el ACS todavía no le leyó el WiFi
+        self.vuelta(100)
+        self.assertEqual((self.parches(), self.ver_wifi()["espera"]["nombre"]), ([], "Casa Rios"))
+        self.acs.wifi.update(redes)
+        self.vuelta(200)
+        self.assertEqual(len(self.parches()), 2)
+
+    def test_en_espera_con_datos_que_no_toda_ont_acepta(self):
+        for mal in ({"nombre": "Casa Ríos"}, {"clave": "clave1234"}, {"clave": "CLAVE1234"}, {"clave": "ClaveClave"}, {"clave": "Clave 1234"},
+                    {"clave": "Clave123?"}, {"nombre5": "Casa%5"}):
+            self.assertEqual(self.dejar(**mal)[0], 400, mal)
+        self.assertIsNone(self.ver_wifi()["espera"])
+
+    def test_en_espera_la_ont_no_acepta_la_clave(self):
+        self.dejar()
+        self.acs.esta = True
+        for r in self.acs.wifi.values():
+            r["passwordRules"] = {"minLength": 12}
+        self.vuelta()
+        d = self.ver_wifi()
+        self.assertEqual((d["espera"], self.parches()), (None, []))
+        self.assertIn("12", d["solo"]["falla"])
+        self.assertNotIn("Clave1234", self.guardado())
+
+    def test_en_espera_el_acs_la_rechaza(self):
+        self.dejar()
+        self.acs.esta = True
+        self.acs.rechaza.update(self.acs.wifi)
+        for i in range(6):
+            self.vuelta(i * 100)
+        self.assertEqual(len(self.parches()), 2 * api.ESPERA_INTENTOS)
+        self.assertIn("rejected", self.ver_wifi()["solo"]["falla"])
+
+    def test_en_espera_se_corrige_o_se_cancela(self):
+        self.dejar()
+        self.dejar(nombre="Otra", clave="Otra12345")
+        self.assertEqual(self.ver_wifi()["espera"]["nombre"], "Otra")
+        self.assertEqual(self.pedir("POST", "/api/tecnicos/wifi", {"red": self.r, "contrato": 957, "cancelar": True})[0], 200)
+        self.assertIsNone(self.ver_wifi()["espera"])
+        self.assertNotIn("Otra12345", self.guardado())
+        self.acs.esta = True
+        self.vuelta(9999)
+        self.assertEqual(self.parches(), [])
+
+    def test_en_espera_y_se_cambia_a_mano(self):
+        self.dejar()
+        self.acs.esta = True
+        self.assertEqual(self.cambiar(nombre="A mano")[1], {"haciendo": True, "espera": False})
+        self.al_terminar()
+        self.vuelta(9999)
+        self.assertEqual({p[1]["ssid"] for p in self.parches()}, {"A mano"})
+
+    def test_en_espera_vence(self):
+        self.dejar()
+        self.vuelta(api.ESPERA_VENCE + 60)
+        d = self.ver_wifi()
+        self.assertIsNone(d["espera"])
+        self.assertIn("no apareció", d["solo"]["falla"])
+        self.assertNotIn("Clave1234", self.guardado())
 
     def test_sin_acs_cargado(self):
         os.unlink(self.ruta_acs)

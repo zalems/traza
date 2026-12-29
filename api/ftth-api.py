@@ -101,8 +101,10 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
                                          crea el cliente y el contrato en Wispro (201 {contrato, avisos}); si se parece a
                                          clientes que ya están, 200 {parecidos} y se repite con cliente = su id o «nuevo»
   GET    /api/tecnicos/wifi?red=ID&contrato=N   el WiFi de su ONT según el ACS, sin las claves: {estado (listo|no_esta|
-                                         sin_ont|sin_acs), ont, redes, reglas, una_sola, haciendo, falla, confirmado}
-  POST   /api/tecnicos/wifi            {red, contrato, nombre, nombre5?, clave}: lo cambia en segundo plano (202)
+                                         sin_ont|sin_acs), ont, redes, reglas, una_sola, haciendo, falla, confirmado,
+                                         espera (lo que se dejó cargado), solo (cómo salió eso)}
+  POST   /api/tecnicos/wifi            {red, contrato, nombre, nombre5?, clave}: lo cambia en segundo plano (202); si la ONT
+                                         no está en el ACS, lo deja cargado y lo pone cuando aparezca. {…, cancelar: true}: lo saca
   GET    /api/tecnicos/clientes?red=ID&q=TEXTO   hasta 30 fichas: por nombre, contrato, dirección, NAP o serie
   POST   /api/integracion/nap/medir    {elemento}: potencia en vivo de las ONTs de la NAP, por Wispro
   POST   /api/integracion/cliente/medir  {elemento}
@@ -3308,6 +3310,10 @@ def faltan_alta(c: dict) -> list:
 
 WIFI_CADA = 4  # s entre lecturas
 WIFI_ESPERA = 90
+ESPERA_CADA, ESPERA_CADA_DESPUES = 60, 600  # s entre búsquedas de una ONT que no está en el ACS: la primera hora y después
+ESPERA_VENCE = 7 * 86400
+ESPERA_INTENTOS = 3  # veces que se manda si el ACS no lo toma
+ESPERA_REGLAS = "Clave de 8 a 63 letras y números, con una mayúscula, una minúscula y un número. Sin espacios, signos, acentos ni eñes."
 ACS_PAUSA = 900  # s sin volver a pedir el permiso si no lo dio: bloquea al cliente que insiste
 
 
@@ -3465,6 +3471,14 @@ def nombre_wifi(valor) -> str:
     if not t or len(t.encode("utf-8")) > 32 or not t.isprintable():
         raise ApiError(HTTPStatus.BAD_REQUEST, "El nombre del WiFi lleva de 1 a 32 letras (las que tienen acento ocupan dos).")
     return t
+
+
+def sirve_en_espera(nombres, clave: str):
+    """Todavía no se sabe qué acepta esa ONT: se pide lo que aceptan todas, para no enterarse cuando el técnico ya se fue."""
+    if not all(re.fullmatch(r"[A-Za-z0-9 ._-]+", n) for n in nombres):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "Para dejarlo cargado, el nombre lleva solo letras, números, espacios, puntos y guiones, sin acentos ni eñes.")
+    if not re.fullmatch(r"(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])[A-Za-z0-9]{8,63}", clave):
+        raise ApiError(HTTPStatus.BAD_REQUEST, ESPERA_REGLAS)
 
 
 def buscar_fichas(dw, fichas: FichasTecnicos, texto: str) -> dict:
@@ -5177,6 +5191,8 @@ class Integraciones:
         self._altas = {}  # (red, contrato) -> {"haciendo", "falla"}: las altas que se están haciendo
         self._altas_red = {}  # red -> candado: los cambios del MikroTik se aplican de a un alta
         self._wifi = {}  # (red, contrato) -> {"haciendo", "falla", "confirmado"}: los cambios de WiFi
+        self._espera_proxima = {}  # clave de wifi-espera.json -> cuándo volver a buscar esa ONT
+        self.despertar_wifi = threading.Event()  # la app vio la ONT en el ACS: no se espera al próximo turno
         self._acs = None  # (lo que dice acs.json, Acs)
         self._sinc_ultima = {}  # red -> resultado de la última vuelta de la sincronización con Wispro
 
@@ -6125,7 +6141,15 @@ class Integraciones:
         estado, acs, c, equipo = self._ont_en_acs(red_id, numero)
         with self._candado:
             m = dict(self._wifi.get((red_id, (c or {}).get("id"))) or {})
-        out = {"estado": estado, "redes": [], "una_sola": False, "haciendo": m.get("haciendo", False), "falla": m.get("falla"), "confirmado": m.get("confirmado")}
+            e = self._en_espera().get(f"{red_id}/{(c or {}).get('id')}")
+        out = {"estado": estado, "redes": [], "una_sola": False, "haciendo": m.get("haciendo", False), "falla": m.get("falla"), "confirmado": m.get("confirmado"),
+               "espera": {k: e.get(k) for k in ("nombre", "nombre5", "desde")} if e and e.get("clave") else None,
+               "solo": {k: e.get(k) for k in ("nombre", "falla", "confirmado", "cuando")} if e and not e.get("clave") else None}
+        if estado in ("no_esta", "sin_ont"):
+            out["reglas"] = ESPERA_REGLAS
+        if out["espera"] and equipo and equipo.get("status") is True:
+            self._espera_proxima.pop(f"{red_id}/{c['id']}", None)
+            self.despertar_wifi.set()
         if equipo:
             try:
                 w = acs.wifi(str(equipo["serialNumber"]))
@@ -6141,33 +6165,149 @@ class Integraciones:
                                                        "activa": r["activa"], "principal": r["principal"]} for r in w["redes"]])
         return out
 
-    def cambiar_wifi(self, red_id: int, numero: int, nombre, nombre5, clave, usuario: str):
-        nombre = nombre_wifi(nombre)
-        nombre5 = nombre if nombre5 is None else nombre_wifi(nombre5)
-        if not isinstance(clave, str) or not re.fullmatch(r"[ -~]{8,63}", clave):
-            raise ApiError(HTTPStatus.BAD_REQUEST, "La clave del WiFi lleva de 8 a 63 letras, números o signos, sin acentos ni eñes.")
-        estado, acs, c, equipo = self._ont_en_acs(red_id, numero)
-        if estado != "listo":
-            raise ApiError(HTTPStatus.CONFLICT, "Esa ONT todavía no está en el ACS.")
-        serie = str(equipo["serialNumber"])
+    # Lo que se dejó cargado para cuando la ONT aparezca en el ACS. La clave queda en el servidor hasta ponerla y ahí se borra.
+    def _ruta_espera(self) -> str:
+        return os.path.join(os.path.dirname(os.path.abspath(self.ruta)), "wifi-espera.json")
+
+    def _en_espera(self) -> dict:
         try:
-            antes = acs.wifi(serie)
-        except IntegracionError as err:
-            raise ApiError(HTTPStatus.BAD_GATEWAY, f"El ACS {err}.") from None
+            with open(self._ruta_espera(), encoding="utf-8") as fh:
+                d = json.load(fh)
+            return {k: e for k, e in d.items() if isinstance(e, dict)} if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _anotar_espera(self, clave: str, dato, si=None) -> bool:
+        """Guarda (o saca, con None) lo de ese contrato. Con `si`, solo si nadie lo cambió. Pide el candado tomado."""
+        d = self._en_espera()
+        if si is not None and d.get(clave) != si:
+            return False
+        if dato is None and clave not in d:
+            return True
+        d.pop(clave, None)
+        if dato is not None:
+            d[clave] = dato
+        guardar_config(self._ruta_espera(), d)
+        return True
+
+    def _ocupado_wifi(self, red_id: int, cid: str):
+        if (self._wifi.get((red_id, cid)) or {}).get("haciendo"):
+            raise ApiError(HTTPStatus.CONFLICT, "El WiFi de esta ONT ya se está cambiando.")
+
+    def cancelar_wifi(self, red_id: int, numero: int, usuario: str):
+        _, _, c = self._contrato_alta(red_id, numero)
+        with self._candado:
+            self._ocupado_wifi(red_id, c["id"])
+            self._anotar_espera(f"{red_id}/{c['id']}", None)
+        log.info("WiFi en espera del contrato %s de la red %s: lo canceló %s", numero, red_id, usuario)
+
+    def poner_wifi_en_espera(self, ahora: float):
+        """Una vuelta: busca en el ACS las ONT que les toca y les pone el WiFi que quedó cargado."""
+        for clave, e in self._en_espera().items():
+            if not e.get("clave"):
+                if ahora - e.get("cuando", 0) > ESPERA_VENCE:
+                    with self._candado:
+                        self._anotar_espera(clave, None, e)
+                continue
+            if ahora < self._espera_proxima.get(clave, 0):
+                continue
+            self._espera_proxima[clave] = ahora + (ESPERA_CADA if ahora - e["desde"] < 3600 else ESPERA_CADA_DESPUES)
+            try:
+                self._probar_espera(clave, e, ahora)
+            except (IntegracionError, ApiError) as err:  # Wispro o el ACS no contestan: queda para la próxima
+                log.info("WiFi en espera del contrato %s: %s", e.get("numero"), err)
+                if ahora - e["desde"] > ESPERA_VENCE:
+                    self._cerrar_espera(clave, e, "No se pudo poner en una semana. Volvé a cargarlo.")
+            except Exception:  # noqa: BLE001 - que uno no frene a los demás
+                log.exception("WiFi en espera del contrato %s", e.get("numero"))
+
+    def _cerrar_espera(self, clave: str, e: dict, falla):
+        with self._candado:
+            self._anotar_espera(clave, {**{k: e.get(k) for k in ("numero", "nombre", "nombre5", "desde", "usuario")}, "falla": falla,
+                                        "confirmado": falla is None, "cuando": int(time.time())}, e)
+        log.info("WiFi en espera del contrato %s, cargado por %s: %s", e.get("numero"), e.get("usuario"), falla or "cambiado")
+
+    def _probar_espera(self, clave: str, e: dict, ahora: float):
+        red_id = int(clave.split("/", 1)[0])
+        _, acs, c, equipo = self._ont_en_acs(red_id, e["numero"])
+        antes = None
+        if equipo and equipo.get("status") is True:
+            try:
+                antes = acs.wifi(str(equipo["serialNumber"]))
+            except IntegracionError as err:
+                raise ApiError(HTTPStatus.BAD_GATEWAY, f"El ACS {err}.") from None
+        if antes is None or not any(r["principal"] for r in antes["redes"]):  # recién aparecida, puede no tener el WiFi leído
+            if ahora - e["desde"] > ESPERA_VENCE:
+                self._cerrar_espera(clave, e, "La ONT no apareció en el ACS en una semana. Fijate que tenga el WisproBOX asignado y volvé a cargarlo.")
+            return
+        try:
+            self._cumple_ont(antes, e["nombre"], e["nombre5"], e["clave"])
+        except ApiError as err:
+            return self._cerrar_espera(clave, e, str(err))
+        with self._candado:
+            if self._en_espera().get(clave) != e or (self._wifi.get((red_id, c["id"])) or {}).get("haciendo"):
+                return  # lo cambiaron recién
+            marcha = self._wifi[(red_id, c["id"])] = {"haciendo": True, "falla": None, "confirmado": False}
+        falla, seguir = "Hubo un error en el servidor.", False
+        try:
+            falla, seguir = self._hacer_wifi(acs, str(equipo["serialNumber"]), antes, e["nombre"], e["nombre5"], e["clave"])
+            if seguir and e.get("intentos", 0) + 1 < ESPERA_INTENTOS:
+                with self._candado:
+                    self._anotar_espera(clave, {**e, "intentos": e.get("intentos", 0) + 1}, e)
+            else:
+                self._cerrar_espera(clave, e, falla)
+        finally:
+            marcha.update(haciendo=False, falla=falla, confirmado=falla is None)
+
+    def hilo_wifi(self, parar: threading.Event):
+        while not parar.is_set():
+            self.despertar_wifi.wait(10)
+            self.despertar_wifi.clear()
+            try:
+                self.poner_wifi_en_espera(time.time())
+            except Exception:  # noqa: BLE001 - la rutina no tiene que voltear la API
+                log.exception("no se pudo mirar el WiFi en espera")
+
+    @staticmethod
+    def _cumple_ont(antes: dict, nombre: str, nombre5: str, clave: str):
         for t in dict.fromkeys((nombre, nombre5)):
             cumplir_reglas("un nombre", t, antes["reglas_nombre"])
         for r in antes["redes"]:
             if r["principal"]:
                 cumplir_reglas("una clave", clave, r["reglas"])
+
+    def cambiar_wifi(self, red_id: int, numero: int, nombre, nombre5, clave, usuario: str) -> dict:
+        nombre = nombre_wifi(nombre)
+        nombre5 = nombre if nombre5 is None else nombre_wifi(nombre5)
+        if not isinstance(clave, str) or not re.fullmatch(r"[ -~]{8,63}", clave):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "La clave del WiFi lleva de 8 a 63 letras, números o signos, sin acentos ni eñes.")
+        estado, acs, c, equipo = self._ont_en_acs(red_id, numero)
+        if estado == "sin_acs":
+            raise ApiError(HTTPStatus.CONFLICT, "Esta red no tiene un ACS cargado.")
+        if estado != "listo":
+            sirve_en_espera((nombre, nombre5), clave)
+            with self._candado:
+                self._ocupado_wifi(red_id, c["id"])
+                self._anotar_espera(f"{red_id}/{c['id']}", {"numero": numero, "nombre": nombre, "nombre5": nombre5, "clave": clave,
+                                                            "desde": int(time.time()), "usuario": usuario})
+                self._espera_proxima.pop(f"{red_id}/{c['id']}", None)
+            log.info("WiFi del contrato %s de la red %s por %s: queda en espera del ACS", numero, red_id, usuario)
+            return {"haciendo": False, "espera": True}
+        serie = str(equipo["serialNumber"])
+        try:
+            antes = acs.wifi(serie)
+        except IntegracionError as err:
+            raise ApiError(HTTPStatus.BAD_GATEWAY, f"El ACS {err}.") from None
+        self._cumple_ont(antes, nombre, nombre5, clave)
         with self._candado:
-            if (self._wifi.get((red_id, c["id"])) or {}).get("haciendo"):
-                raise ApiError(HTTPStatus.CONFLICT, "El WiFi de esta ONT ya se está cambiando.")
+            self._ocupado_wifi(red_id, c["id"])
+            self._anotar_espera(f"{red_id}/{c['id']}", None)  # vale lo último que se pidió
             marcha = self._wifi[(red_id, c["id"])] = {"haciendo": True, "falla": None, "confirmado": False}
 
         def hacer():
             falla = None
             try:
-                falla = self._hacer_wifi(acs, serie, antes, nombre, nombre5, clave)
+                falla, _ = self._hacer_wifi(acs, serie, antes, nombre, nombre5, clave)
             except IntegracionError as err:
                 falla = f"El ACS {err}. Fijate cómo quedó antes de repetirlo."
             except Exception:  # noqa: BLE001 - que no quede «haciendo» para siempre
@@ -6177,15 +6317,17 @@ class Integraciones:
             marcha.update(haciendo=False, falla=falla, confirmado=falla is None)
 
         threading.Thread(target=hacer, daemon=True, name=f"wifi-{numero}").start()
+        return {"haciendo": True, "espera": False}
 
     @staticmethod
     def _hacer_wifi(acs, serie: str, antes: dict, nombre: str, nombre5: str, clave: str):
-        """Manda el cambio una sola vez y mira si quedó. Devuelve por qué no se sabe que haya quedado, o None."""
+        """Manda el cambio una sola vez y mira si quedó. Devuelve (por qué no se sabe que haya
+        quedado, o None; si se puede repetir porque el ACS no tomó nada)."""
         redes = [r for r in antes["redes"] if r["principal"]]
         if antes["una_sola"]:  # las dos bandas son una: se cambia una vez y vale para las dos
             redes = redes[:1]
         if not redes:
-            return "El ACS no muestra ninguna red WiFi prendida en esta ONT."
+            return "El ACS no muestra ninguna red WiFi prendida en esta ONT.", False
         quiere, fallas = {}, []
         for r in redes:
             ssid = nombre if r["banda"] == "2.4" or antes["una_sola"] else nombre5
@@ -6213,7 +6355,7 @@ class Integraciones:
                 break
         if dudas and not faltan:
             fallas.append("El ACS ya muestra el nombre, pero de esta ONT no deja ver la clave: probá conectarte con la nueva.")
-        return " ".join(fallas) or None
+        return " ".join(fallas) or None, not quiere
 
     def clientes_tecnicos(self, red_id: int, texto: str) -> dict:
         out = {"configurada": self.estado(red_id), "errores": [], "clientes": [], "mas": False}
@@ -8270,8 +8412,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/tecnicos/wifi" and method == "GET":
             return HTTPStatus.OK, integ.wifi_tecnicos(red_id, numero)
         if path == "/api/tecnicos/wifi" and method == "POST":
-            integ.cambiar_wifi(red_id, numero, data.get("nombre"), data.get("nombre5"), data.get("clave"), user)
-            return HTTPStatus.ACCEPTED, {"haciendo": True}
+            if data.get("cancelar") is True:
+                integ.cancelar_wifi(red_id, numero, user)
+                return HTTPStatus.OK, {"ok": True}
+            return HTTPStatus.ACCEPTED, integ.cambiar_wifi(red_id, numero, data.get("nombre"), data.get("nombre5"), data.get("clave"), user)
         if path == "/api/tecnicos/alta/nap" and method == "POST":
             integ.nap_alta(red_id, numero, data.get("nap"), user)
             return HTTPStatus.OK, {"ok": True}
@@ -8780,6 +8924,7 @@ def serve(db_path: str, host: str, port: int, secret_path: str = "", integracion
                          name="historial-olt", daemon=True).start()
     threading.Thread(target=Sincronizador(Handler.integraciones, Handler.store).hilo, args=(parar,),
                      name="sincronizador", daemon=True).start()
+    threading.Thread(target=Handler.integraciones.hilo_wifi, args=(parar,), name="wifi-en-espera", daemon=True).start()
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     log.info("escuchando en http://%s:%d, base %s", host, port, db_path)

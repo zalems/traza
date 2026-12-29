@@ -285,16 +285,16 @@ const mostrarTrabajo = armarTrabajo({
   alAnotar: () => cargar(true),
 });
 const mostrarAlta = armarAlta({ pedir: leer, el, fichaCliente, alCambiar: () => cargar(),
-  alVer: (contrato, paso) => { estado.conOnt = paso === 'listo' ? contrato : null; mostrarWifi(loDelWifi()); dibujarCierre(); } });
+  alVer: (contrato, paso) => { estado.conOnt = paso === 'listo' ? contrato : null; estado.conWifi = paso === 'datos' ? null : contrato; mostrarWifi(loDelWifi()); dibujarCierre(); } });
 const mostrarWifi = armarWifi({ pedir: leer, el });
 const mostrarContrato = armarContrato({ pedir: leer, el, alCargar: () => cargar(true) });
 const loDelContrato = () => (estado.seccion === 'cargar' && estado.id !== null && estado.red !== null ? { red: estado.red, orden: estado.id } : null);
 const loDelAlta = () => (estado.seccion === 'altas' && /^\d{1,9}$/.test(estado.id ?? '') && estado.red !== null ? { red: estado.red, contrato: Number(estado.id) } : null);
-// El WiFi se cambia al terminar un alta y desde la ficha de un cliente, para quien da las altas.
+// El WiFi se pide durante el alta y se cambia desde la ficha de un cliente, para quien da las altas.
 const loDelWifi = () => {
   const { seccion, id, red } = estado;
   if (red === null || !/^\d{1,9}$/.test(id ?? '') || !estado.altas?.habilitado) return null;
-  return seccion === 'clientes' || (seccion === 'altas' && estado.conOnt === Number(id)) ? { red, contrato: Number(id) } : null;
+  return seccion === 'clientes' || (seccion === 'altas' && estado.conWifi === Number(id)) ? { red, contrato: Number(id), alta: seccion === 'altas' } : null;
 };
 // Una lectura que venía de antes del cierre todavía puede traerla.
 const sinCerradas = () => {
