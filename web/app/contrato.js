@@ -4,15 +4,16 @@ import { ruta } from './agenda.js';
 import config from '../js/config.js';
 
 const $ = (id) => document.getElementById(id);
-const CAMPOS = [['nombre', 'Nombre y apellido, o razón social', { maxlength: '120', autocapitalize: 'words' }], ['documento', 'DNI o CUIT', { inputmode: 'numeric', maxlength: '15' }],
-  ['telefono', 'Celular, con código de área', { type: 'tel', maxlength: '30' }], ['correo', 'Correo (puede faltar)', { type: 'email', maxlength: '120' }], ['calle', 'Calle', { maxlength: '120', autocapitalize: 'words' }],
+const CAMPOS = [['nombre', 'Nombre y apellido, o razón social', { maxlength: '120', autocapitalize: 'words' }], ['documento', 'DNI (empresas: CUIT)', { inputmode: 'numeric', maxlength: '15' }],
+  ['telefono', 'Celular, con código de área', { type: 'tel', maxlength: '30' }], ['correo', 'Correo (puede faltar)', { type: 'email', maxlength: '120' }],
+  ['cuit', 'CUIT para la factura (puede faltar)', { inputmode: 'numeric', maxlength: '15' }], ['calle', 'Calle', { maxlength: '120', autocapitalize: 'words' }],
   ['numero', 'Número', { maxlength: '20' }], ['ciudad', 'Ciudad', { maxlength: '80', autocapitalize: 'words' }]];
-const PUEDE_FALTAR = ['correo'];
-// Los datos de facturación: las opciones son las que ya usa Wispro, con su nombre en castellano si se conoce.
+const PUEDE_FALTAR = ['correo', 'cuit'];
+// Los datos de facturación. Si hay una sola opción no se pregunta: va la que tienen todos. Las opciones son las que ya usa Wispro, con su nombre en castellano si se conoce.
 const FACTURA = [['persona', 'Tipo de persona'], ['iva', 'Condición de IVA']];
 const EN_CASTELLANO = { physical: 'Persona física', natural: 'Persona física', legal: 'Persona jurídica', juridical: 'Persona jurídica',
   final_consumer: 'Consumidor final', registered: 'Responsable inscripto', responsable_inscripto: 'Responsable inscripto', monotributo: 'Monotributo',
-  monotax: 'Monotributo', exempt: 'Exento' };
+  monotax: 'Monotributo', exempt: 'Exento', fantasy: 'Fantasía', other: 'Otro' };
 export const opcion = (v) => EN_CASTELLANO[v] ?? String(v).replaceAll('_', ' ').replace(/^./, (l) => l.toUpperCase());
 
 const dondeEstoy = () => new Promise((bien, mal) => {
@@ -73,7 +74,7 @@ export function armarContrato({ pedir, el, alCargar }) {
         return [el('label', { for: `c-${k}`, class: 'rotulo' }, rotulo), campo];
       }));
     for (const [k, rotulo] of FACTURA) {
-      if (!sabe.opciones?.[k]?.length) continue;
+      if (!(sabe.opciones?.[k]?.length > 1)) continue;
       const lista = el('select', { id: `c-${k}` }, el('option', { value: '' }, 'Elegir…'), ...sabe.opciones[k].map((v) => el('option', { value: v }, opcion(v))));
       lista.value = datos[k] ?? '';
       lista.disabled = ocupado;

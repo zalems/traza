@@ -293,7 +293,7 @@ await v.click('a[href="#cargar/o3"]');
 await v.waitForSelector('#form-contrato');
 comprobar(await v.inputValue('#c-nombre') === 'Suárez Carla' && await v.inputValue('#c-plan') === 'p50' && await entra(v), 'el contrato de un interesado, con lo que ya se sabe');
 await v.click('#cargar-contrato');
-comprobar(!escritos.some(([r]) => r === '/api/tecnicos/contrato') && /DNI o CUIT/.test(await v.textContent('#aviso-nuevo')), 'sin el documento no se manda');
+comprobar(!escritos.some(([r]) => r === '/api/tecnicos/contrato') && /DNI/.test(await v.textContent('#aviso-nuevo')), 'sin el documento no se manda');
 await v.fill('#c-documento', '30111222');
 await v.click('#actualizar');
 await v.waitForTimeout(400);
@@ -455,15 +455,15 @@ const buscadas = [];
 await z.context().route('https://nominatim.openstreetmap.org/**', (r) => { buscadas.push(new URL(r.request().url()).searchParams.get('q'));
   return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify([{ lat: '-32.85', lon: '-61.15', display_name: 'Belgrano, Carcarañá' }]) }); });
 contrato = { contrato: null, impide: null, planes: [{ id: 'p20', nombre: 'PLAN FULL 20 M' }, { id: 'p50', nombre: 'PLAN PREMIUM 50 M' }],
-  opciones: { persona: ['physical', 'legal'], iva: ['final_consumer', 'registered'] },
-  datos: { nombre: '', documento: '', telefono: '', correo: '', calle: '', numero: '', ciudad: 'Carcarañá', plan: null, persona: 'physical', iva: 'final_consumer' } };
+  opciones: { persona: ['other', 'physical'], iva: ['fantasy'] },
+  datos: { nombre: '', documento: '', telefono: '', correo: '', calle: '', numero: '', ciudad: 'Carcarañá', plan: null, persona: 'other', iva: 'fantasy' } };
 await z.goto(`${BASE}/app/#ordenes`);
 await z.waitForSelector('a[href="#cargar/nueva"]');
 await z.screenshot({ path: `${CAPTURAS}app-ordenes-nueva-alta.png` });
 await z.click('a[href="#cargar/nueva"]');
 await z.waitForSelector('#form-contrato');
-comprobar(await z.textContent('#titulo') === 'Nueva alta' && await z.inputValue('#c-iva') === 'final_consumer' && await entra(z), 'un alta desde cero, con la facturación de siempre');
-comprobar(/Responsable inscripto/.test(await z.textContent('#c-iva')), 'las opciones en castellano');
+comprobar(await z.textContent('#titulo') === 'Nueva alta' && await z.inputValue('#c-persona') === 'other' && await z.locator('#c-iva').count() === 0 && await entra(z), 'un alta desde cero: lo que es igual en todos no se pregunta');
+comprobar(/Persona física/.test(await z.textContent('#c-persona')), 'las opciones en castellano');
 const antesNueva = escritos.length;
 for (const [k, valor] of [['nombre', 'Nieto Rosa'], ['documento', '28333444'], ['telefono', '3476 400222'], ['calle', 'Belgrano'], ['numero', '77']]) await z.fill(`#c-${k}`, valor);
 await z.selectOption('#c-plan', 'p20');
@@ -484,7 +484,7 @@ respuestas = [[201, { contrato: 970, avisos: [] }]];
 await z.click('#cargar-contrato');
 await z.waitForSelector('#nuevo a[href="#altas/970"]');
 const alCrear = escritos.at(-1)[1];
-comprobar(alCrear.nueva === true && !('orden' in alCrear) && alCrear.latitud === -32.8571 && alCrear.iva === 'final_consumer' && alCrear.plan === 'p20', 'lo que se manda');
+comprobar(alCrear.nueva === true && !('orden' in alCrear) && alCrear.latitud === -32.8571 && alCrear.iva === 'fantasy' && alCrear.plan === 'p20', 'lo que se manda');
 await z.click('nav [data-ir=ordenes]');
 await z.click('a[href="#cargar/nueva"]');
 await z.waitForSelector('#form-contrato');

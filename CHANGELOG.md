@@ -1,5 +1,16 @@
 # Cambios
 
+## 0.31.1 · 29/12/2026
+
+Ajustes con lo que mostró el Wispro real. Cambian la API y la app; sigue siendo **solo para quien administra**.
+
+- **El vínculo entre el interesado y su contrato:** Wispro contesta que sí y no lo guarda. Ahora se prueban las
+  formas que admite su referencia, releyendo después de cada una, y el registro dice cuál sirvió.
+- El contrato hecho aparte se reconoce por la fecha de la orden (el prospecto no trae la suya).
+- **Nueva alta:** la ciudad que se propone es la de la mayoría de los clientes (las altas nuevas traían el
+  departamento, San Lorenzo), hay un campo para el CUIT, y la condición de IVA no se pregunta mientras todos los
+  clientes tengan la misma.
+
 ## 0.31.0 · 29/12/2026
 
 Altas desde cero, y las ya hechas dejan de figurar «sin contrato». Cambian la API y la app. El APK, la base y
