@@ -172,6 +172,48 @@ class AltasTest(tecnicos.TecnicosTest):
         d = self.hasta_que_pare()
         self.assertEqual((d["paso"], d["mac"]), ("listo", MAC))
 
+    # --- el perfil TR-069, que Wispro deja cargar solo antes de autorizar la ONT
+    def con_perfil(self):
+        ruta = os.path.join(os.path.dirname(self.config), "acs.json")
+        self.addCleanup(os.unlink, ruta)
+        api.guardar_config(ruta, {"red": self.r, "url": "http://127.0.0.1:9", "id": "a", "clave": "b", "perfil": "PerfilACS"})
+        c = self.lab.contratos[957]
+        self.orden = []
+        put = ("PUT", f"/contracts/{c['id']}")
+        guardar, autorizar = self.wispro.escrituras[put], self.lab.autorizar
+
+        def poner(d):
+            if "ont_custom_tr069_profile" in d:
+                self.orden.append(d["ont_custom_tr069_profile"])
+                if c["ont_id"]:
+                    return 200, {"status": 400, "errors": {"ont_custom_tr069_profile": ["cannot_change_if_contract_has_an_authorized_ont"]}}
+            return guardar(d)
+        self.wispro.escrituras[put] = poner
+        self.wispro.escrituras[("POST", f"/olts/{OLT}/onts/authorize_or_reconfigure")] = lambda d: (self.orden.append("autoriza"), autorizar(d))[1]
+
+    def test_el_perfil_va_antes_de_autorizar(self):
+        self.con_perfil()
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual((d["paso"], self.orden), ("listo", ["PerfilACS", "autoriza"]))
+
+    def test_si_no_autoriza_se_prueba_sin_el_perfil(self):
+        self.con_perfil()
+        self.lab.autoriza = "rechaza"
+        self.seguir(**self.ONT)
+        self.assertEqual(self.hasta_que_pare()["paso"], "ont")
+        self.assertIsNone(self.lab.contratos[957]["ont_custom_tr069_profile"])
+        self.lab.autoriza = "bien"
+        self.seguir(**self.ONT)
+        self.assertEqual(self.hasta_que_pare()["paso"], "listo")
+        self.assertEqual(self.orden, ["PerfilACS", "autoriza", None, "autoriza"])
+
+    def test_wispro_no_toma_el_perfil(self):
+        self.con_perfil()
+        self.wispro.escrituras[("PUT", f"/contracts/{U(3957)}")] = lambda d: (200, {"status": 400, "message": "no"})
+        self.seguir(**self.ONT)
+        self.assertEqual(self.hasta_que_pare()["paso"], "listo")
+
     # --- la MAC que da la OLT
     def con_olt(self, serie=SERIE, mac=MAC):
         """La OLT de la red, cargada en traza, con esa ONT en 0/15/11:5."""

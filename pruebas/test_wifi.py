@@ -212,7 +212,9 @@ class WifiTest(altas.AltasTest):
 
     def test_no_esta_en_el_acs(self):
         self.acs.esta = False
-        self.assertEqual(self.ver_wifi()["estado"], "no_esta")
+        self.assertEqual((self.ver_wifi()["estado"], self.ver_wifi()["pedido"]), ("no_esta", False))
+        self.lab.contratos[957].update(ont_custom_tr069_profile="PerfilACS")
+        self.assertTrue(self.ver_wifi()["pedido"])
         self.assertEqual(self.ver_wifi(958)["estado"], "sin_ont")
         self.assertEqual(self.parches(), [])
 

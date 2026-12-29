@@ -103,7 +103,8 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
                                          clientes que ya están, 200 {parecidos} y se repite con cliente = su id o «nuevo»
   GET    /api/tecnicos/wifi?red=ID&contrato=N   el WiFi de su ONT según el ACS, sin las claves: {estado (listo|no_esta|
                                          sin_ont|sin_acs), ont, redes, reglas, una_sola, haciendo, falla, confirmado,
-                                         espera (lo que se dejó cargado), solo (cómo salió eso)}
+                                         espera (lo que se dejó cargado), solo (cómo salió eso),
+                                         pedido (el alta ya cargó el perfil del ACS)}
   POST   /api/tecnicos/wifi            {red, contrato, nombre, nombre5?, clave}: lo cambia en segundo plano (202); si la ONT
                                          no está en el ACS, lo deja cargado y lo pone cuando aparezca. {…, cancelar: true}: lo saca
   GET    /api/tecnicos/clientes?red=ID&q=TEXTO   hasta 30 fichas: por nombre, contrato, dirección, NAP o serie
@@ -3323,7 +3324,7 @@ def faltan_alta(c: dict) -> list:
 
 
 # El WiFi, por el ACS (WisproBox = IXC ACS): su API pide un permiso con el ID y la clave del cliente API
-# (data/acs.json: {red, url, huella, id, clave}) y acepta los cambios al instante, pero los aplica cuando la ONT contesta.
+# (data/acs.json: {red, url, huella, id, clave, perfil?}; perfil: el TR-069 de la OLT que apunta al ACS) y acepta los cambios al instante, pero los aplica cuando la ONT contesta.
 
 WIFI_CADA = 4  # s entre lecturas
 WIFI_ESPERA = 90
@@ -5903,6 +5904,7 @@ class Integraciones:
         if not c.get("ont_id"):
             if {"serie": serie, "interfaz": interfaz} not in self._onts_sueltas(w, c["olt_id"]):
                 parar("Esa ONT ya no aparece sin autorizar en la OLT. Volvé a buscarla.")
+            con_perfil = self._pedir_acs(w, red_id, c)
             pedido = {"ont": {"contract_id": cid, "serial": serie, "interface": interfaz}}
             try:
                 estado, d = pedir_json(f"{w.url}/olts/{c['olt_id']}/onts/authorize_or_reconfigure", {"Authorization": w.token},
@@ -5914,6 +5916,12 @@ class Integraciones:
             # Lo que vale es cómo quedó el contrato: no se repite aunque haya contestado mal.
             c = self._releer(w, cid)
             if not c.get("ont_id"):
+                if con_perfil:  # por si fue por eso: la próxima va sin el perfil
+                    self._anotar_alta(red_id, cid, sin_perfil=True)
+                    try:
+                        w._pedir(f"{w.url}/contracts/{cid}", "PUT", {"ont_custom_tr069_profile": None})
+                    except IntegracionError as err:
+                        log.info("no se pudo sacar el perfil TR-069 del contrato %s: %s", c.get("public_id"), err)
                 parar(f"Wispro no autorizó la ONT: {dicho}.")
         marcha["haciendo"] = "mac"
         if not c.get("mac_address") and mac:
@@ -5932,6 +5940,22 @@ class Integraciones:
         with turno:
             self._aplicar_mikrotik(w, c["server_configuration_id"], parar)
         self._anotar_alta(red_id, cid, aplicado=mac_canonica(c["mac_address"]))
+
+    def _pedir_acs(self, w, red_id: int, c: dict) -> bool:
+        """Carga en el contrato el perfil TR-069 que lleva la ONT al ACS. Wispro lo deja solo antes de autorizarla.
+        Si no lo toma, el alta sigue igual y queda asignar el WisproBOX a mano."""
+        acs = self.acs(red_id)
+        perfil = acs.cfg.get("perfil") if acs else None
+        if not isinstance(perfil, str) or not perfil or (self._registro_altas().get(f"{red_id}/{c['id']}") or {}).get("sin_perfil"):
+            return False
+        try:
+            if c.get("ont_custom_tr069_profile") != perfil:
+                w._pedir(f"{w.url}/contracts/{c['id']}", "PUT", {"ont_custom_tr069_profile": perfil})
+        except IntegracionError as err:
+            log.info("el contrato %s no tomó el perfil TR-069: Wispro %s", c.get("public_id"), err)
+            return False
+        log.info("contrato %s: perfil TR-069 cargado antes de autorizar la ONT", c.get("public_id"))
+        return True
 
     def _mac_de_olt(self, red_id: int, c: dict):
         for eq in self.equipos(red_id):
@@ -6194,7 +6218,7 @@ class Integraciones:
         with self._candado:
             m = dict(self._wifi.get((red_id, (c or {}).get("id"))) or {})
             e = self._en_espera().get(f"{red_id}/{(c or {}).get('id')}")
-        out = {"estado": estado, "redes": [], "una_sola": False, "haciendo": m.get("haciendo", False), "falla": m.get("falla"), "confirmado": m.get("confirmado"),
+        out = {"estado": estado, "pedido": bool((c or {}).get("ont_custom_tr069_profile")), "redes": [], "una_sola": False, "haciendo": m.get("haciendo", False), "falla": m.get("falla"), "confirmado": m.get("confirmado"),
                "espera": {k: e.get(k) for k in ("nombre", "nombre5", "desde")} if e and e.get("clave") else None,
                "solo": {k: e.get(k) for k in ("nombre", "falla", "confirmado", "cuando")} if e and not e.get("clave") else None}
         if estado in ("no_esta", "sin_ont"):
