@@ -1,5 +1,18 @@
 # Cambios
 
+## 0.33.0 · 29/12/2026
+
+Cambian la API y la app. El APK, la base y nginx no cambian.
+
+- **Cerrar una orden ahora se comprueba.** Wispro separa «finalizada» de «cerrada»: la app la finaliza, la cierra y
+  relee cómo quedó. Si sigue abierta lo dice, en lugar de dar por bueno que Wispro contestó que sí.
+- **Cerrar un reclamo crea su orden en Wispro**, con el técnico, lo que escribió y el enlace a las imágenes, y la cierra.
+  Si el ticket ya tenía una orden, la nota va en esa. La descripción del ticket ya no se toca, salvo que Wispro no
+  deje crear la orden. La API de Wispro no recibe comentarios ni imágenes de un ticket: esa pestaña sigue vacía.
+- **Altas pendientes** cuenta solo las de los últimos 15 días y las empezadas desde la app. Los contratos viejos sin
+  ONT (la migración, las pruebas) quedan aparte, abajo.
+- **La app avisa cuando hay una versión nueva** y la carga con un toque: abierta en el teléfono seguía con la anterior.
+
 ## 0.32.0 · 29/12/2026
 
 Cambia la app, y la API con lo de 0.31.1. El APK, la base y nginx no cambian.

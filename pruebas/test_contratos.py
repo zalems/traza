@@ -170,7 +170,9 @@ class ContratosTest(altas.AltasTest):
         self.clientes[1]["national_identification_number"] = "30.111.222"
         self.contratos[1]["created_at"] = "2026-12-29T09:00:00.000-03:00"
         fin = ("PATCH", f"/order/orders/{ORDEN}/finalize")
-        self.wispro.escrituras[fin] = lambda d: (200, {"status": 200, "data": {}})
+        orden = next(o for o in tecnicos.ORDENES if o["id"] == ORDEN)
+        self.addCleanup(orden.update, state="pending")
+        self.wispro.escrituras[fin] = lambda d: (orden.update(state="closed"), (200, {"status": 200, "data": {}}))[1]
         self.addCleanup(lambda: self.wispro.escrituras.pop(fin, None))
         cerrar = lambda: self.pedir("POST", "/api/tecnicos/terminar", {"red": self.r, "orden": ORDEN, "resultado": "success", "texto": "Instalado"})[0]
         self.assertEqual(cerrar(), 200)
@@ -179,6 +181,7 @@ class ContratosTest(altas.AltasTest):
         self.wispro.escritos.clear()
         self.prospecto["contract_id"] = None
         self.falla["vinculo"] = True
+        orden["state"] = "pending"
         self.assertEqual(cerrar(), 200)  # si no se puede vincular, la orden se cierra igual
 
     # --- un alta desde cero

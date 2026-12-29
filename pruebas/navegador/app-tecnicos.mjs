@@ -281,7 +281,7 @@ comprobar(await t.locator('#trabajo textarea').isHidden(), 'el enlace de Wispro 
 
 // Dar un alta. Quien no la puede dar no la ve.
 comprobar(await t.locator('a[href="#altas"]').count() === 0, 'sin permiso no aparecen las altas');
-altas = { habilitado: true, errores: [], altas: [{ contrato: 957, nombre: 'Ríos Marta', direccion: 'Rivadavia 880', paso: 'ont' }, { contrato: 391, nombre: 'Gómez, Ana', direccion: 'San Martín 101', paso: 'mac' }] };
+altas = { habilitado: true, errores: [], altas: [{ contrato: 957, nombre: 'Ríos Marta', direccion: 'Rivadavia 880', paso: 'ont' }, { contrato: 391, nombre: 'Gómez, Ana', direccion: 'San Martín 101', paso: 'mac', vieja: true }] };
 alta = { paso: 'ont', faltan: [], haciendo: null, falla: null, ont: null, mac: null, ip: '10.46.0.9', nap: null, naps: [{ id: 'nap89', nombre: 'NAP-089', metros: 42 }, { id: 'nap90', nombre: 'NAP-090', metros: 130 }],
   cliente: { ...ana, nombre: 'Ríos Marta', contrato: 957, sn: null, ont: null, nap: null, puerto: null } };
 AGENDA.ordenes.push(orden(9, { tipo: 'installation', cliente: alta.cliente }));
@@ -322,13 +322,14 @@ await v.waitForSelector('a[href="#altas/957"]');
 comprobar(/Dar el alta/.test(await v.textContent('a[href="#altas/957"]')), 'de la orden se llega al alta');
 await v.goto(`${BASE}/app/#ordenes`);
 await v.waitForSelector('a[href="#altas"]');
-comprobar(/Altas pendientes \(2\)/.test(await v.textContent('main')), 'las altas pendientes, arriba de las órdenes');
+comprobar(/Altas pendientes \(1\)/.test(await v.textContent('main')), 'las altas pendientes, arriba de las órdenes');
 await v.screenshot({ path: `${CAPTURAS}app-altas-inicio.png` });
 await v.locator('a[href="#altas"]').click();
 await v.waitForFunction(() => document.querySelector('h1').textContent === 'Altas');
 comprobar(/Falta autorizar la ONT/.test(await v.textContent('main')) && await v.locator('article').count() === 2, 'cada alta dice qué le falta');
 comprobar(await v.locator('a[href="#cargar/nueva"]').count() === 1, 'desde las altas también se da una nueva');
 await v.screenshot({ path: `${CAPTURAS}app-altas.png` });
+comprobar(/Contratos viejos sin ONT \(1\)/.test(await v.textContent('main')), 'los contratos viejos van aparte');
 await v.locator('a[href="#altas/957"]').click();
 await v.waitForSelector('#alta ol');
 comprobar(await v.locator('#alta li[data-estado=hecho]').count() === 1, 'los datos del contrato ya están');
@@ -499,6 +500,7 @@ await z.click('#cargar-contrato');
 await z.waitForSelector('#nuevo a[href="#altas/970"]');
 const alCrear = escritos.at(-1)[1];
 comprobar(alCrear.nueva === true && !('orden' in alCrear) && alCrear.latitud === -32.8571 && alCrear.iva === 'fantasy' && alCrear.plan === 'p20', 'lo que se manda');
+comprobar(await z.locator('#version').isHidden(), 'sin versión nueva no avisa');
 await z.click('nav [data-ir=ordenes]');
 await z.click('a[href="#cargar/nueva"]');
 await z.waitForSelector('#form-contrato');

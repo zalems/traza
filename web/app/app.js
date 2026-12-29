@@ -127,9 +127,9 @@ function tarjetaAlta(a) {
 const nuevaAlta = () => el('div', { class: 'acciones' }, el('a', { class: 'primario', href: '#cargar/nueva' }, 'Nueva alta'));
 function altasPendientes() {
   if (!estado.altas?.habilitado) return null;
-  const n = estado.altas.altas.length;
+  const n = estado.altas.altas.filter((a) => !a.vieja).length;
   return el('article', {}, el('h3', {}, 'Altas'), el('div', { class: 'acciones' }, el('a', { class: 'primario', href: '#cargar/nueva' }, 'Nueva alta'),
-    n > 0 && el('a', { href: '#altas' }, `Altas pendientes (${n})`)));
+    estado.altas.altas.length > 0 && el('a', { href: '#altas' }, `Altas pendientes (${n})`)));
 }
 // De la orden al alta: si ya está dada se puede volver igual (la caja NAP, el WiFi).
 function alAlta({ id, tipo, cliente: c }) {
@@ -151,11 +151,11 @@ function cierreAlta(o, conNotas) {
     estado.cierres.set(o.id, { ocupado: true });
     dibujar();
     try {
-      await leer('/api/tecnicos/terminar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ red: estado.red, orden: o.id, resultado: 'success',
+      const { avisos } = await leer('/api/tecnicos/terminar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ red: estado.red, orden: o.id, resultado: 'success',
         texto: `Alta hecha. ${linea([`Contrato #${c.contrato}`, c.sn && `ONT ${c.sn}`, c.ip && `IP ${c.ip}`, c.nap && `caja ${c.nap}`])}`,
         tecnico: estado.quien && estado.quien !== 'ninguno' ? estado.quien : o.tecnico_id ?? null }) });
       estado.cierres.delete(o.id);
-      cerrada({ id: o.id, que: 'orden', numero: o.numero });
+      cerrada({ id: o.id, que: 'orden', numero: o.numero }, avisos);
     } catch (err) {
       estado.cierres.set(o.id, { falla: err.message });
       dibujar();
@@ -276,7 +276,10 @@ function cuerpo() {
   if (estado.seccion === 'altas') {
     if (!estado.altas) return estado.fallas.altas ? [] : [vacio('Leyendo Wispro…')];
     if (!estado.altas.habilitado) return [vacio('Las altas desde la app están en prueba: por ahora las da quien administra.')];
-    return [nuevaAlta(), ...(estado.altas.altas.length ? estado.altas.altas.map(tarjetaAlta) : [vacio('No hay altas pendientes.')])];
+    const nuevas = estado.altas.altas.filter((a) => !a.vieja);
+    const viejas = estado.altas.altas.filter((a) => a.vieja);
+    return [nuevaAlta(), ...(nuevas.length ? nuevas.map(tarjetaAlta) : [vacio('No hay altas pendientes.')]),
+      ...(viejas.length ? [el('h2', {}, `Contratos viejos sin ONT (${viejas.length})`), ...viejas.map(tarjetaAlta)] : [])];
   }
   if (estado.seccion === 'cargar') return [vacio('Se carga desde la orden de instalación o con «Nueva alta».')];
   if (!a) return estado.fallas.agenda ? [] : [vacio('Leyendo Wispro…')];
@@ -301,11 +304,12 @@ function loAbierto() {
   const x = agenda[seccion].find((y) => String(y.id) === id);
   return { que: seccion === 'ordenes' ? 'orden' : 'reclamo', id, red, abierta: Boolean(x), numero: x?.numero, tecnico: x?.tecnico_id, reclamo: x?.reclamo };
 }
-function cerrada(o) {
+function cerrada(o, avisos) {
   estado.cerradas.add(o.id);
   sinCerradas();
   estado.mensaje = o.que === 'reclamo' ? `Reclamo ${o.numero ?? ''} cerrado.`
     : `Orden ${o.numero ?? ''} cerrada.${o.reclamo ? ` El reclamo ${o.reclamo} sigue en Reclamos hasta que se cierre.` : ''}`;
+  if (avisos?.length) estado.mensaje = avisos.join(' ');
   setTimeout(() => { estado.mensaje = ''; dibujar(); }, 15000);
   if (o.que === 'orden' && estado.seccion === 'altas') location.hash = 'ordenes';
   else volver();
@@ -315,7 +319,7 @@ const mostrarTrabajo = armarTrabajo({
   pedir: leer, el,
   borrador: { leer: (id) => guardado(`borrador.${id}`), guardar: (id, t) => (t ? guardar(`borrador.${id}`, t) : olvidar(`borrador.${id}`)) },
   firma: (o) => (estado.quien && estado.quien !== 'ninguno' ? estado.quien : o.tecnico ?? null),
-  alCerrar: (o) => cerrada(o),
+  alCerrar: cerrada,
   alAnotar: () => cargar(true),
 });
 const mostrarAlta = armarAlta({ pedir: leer, el, fichaCliente, alCambiar: () => cargar(),
@@ -491,4 +495,22 @@ async function empezar() {
       Object.assign(el('button', { type: 'button' }, 'Probar de nuevo'), { onclick: empezar }));
   }
 }
+
+// La app queda abierta días enteros en el teléfono: si se instaló otra versión, ofrece cargarla.
+const ARCHIVOS = ['app.js', 'agenda.js', 'altas.js', 'contrato.js', 'trabajo.js', 'wifi.js', 'app.css', 'index.html'];
+const marcas = () => Promise.all(ARCHIVOS.map((a) => fetch(a, { method: 'HEAD', cache: 'no-store' }).then((r) => (r.ok && !r.redirected ? r.headers.get('ETag') : null))))
+  .then((m) => (m.every(Boolean) ? m.join() : null)).catch(() => null);
+let version = null;
+let miradaVersion = 0;
+async function mirarVersion() {
+  if (Date.now() - miradaVersion < 5 * REFRESCO_MS) return;
+  miradaVersion = Date.now();
+  const ahora = await marcas();
+  version ??= ahora;
+  $('version').hidden = !ahora || ahora === version;
+}
+$('version').addEventListener('click', () => location.reload());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') mirarVersion(); });
+setInterval(mirarVersion, 5 * REFRESCO_MS);
+mirarVersion();
 empezar();
