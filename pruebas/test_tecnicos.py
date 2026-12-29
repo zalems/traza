@@ -244,6 +244,13 @@ class CompletarTest(TecnicosTest):
             return 200, {"status": 200, "data": {"id": self.o, "state": "finalized"}}
 
         w.escrituras[("PATCH", f"/order/orders/{self.o}/finalize")] = finalizar
+        self.cierra = "closed"
+
+        def cerrar(c):
+            next(x for x in ORDENES if x["id"] == self.o)["state"] = self.cierra
+            return 200, {"status": 200, "data": {"id": self.o}}
+
+        w.escrituras[("PATCH", f"/order/orders/{self.o}/close")] = cerrar
         self.r = self.red(f"Completar {self.id()}")
 
     def tearDown(self):
@@ -392,8 +399,10 @@ class CompletarTest(TecnicosTest):
         self.assertEqual(self.pedir("POST", "/api/tecnicos/terminar", {**datos, "resultado": "success", "texto": ""})[0], 400)
         self.assertEqual(self.wispro.escritos, [])
         self.ok("POST", "/api/tecnicos/terminar", {**datos, "resultado": "failure"})
-        (metodo, ruta, c), = self.wispro.escritos
+        (metodo, ruta, c), (metodo2, ruta2, c2) = self.wispro.escritos
         self.assertEqual((metodo, ruta), ("PATCH", f"/order/orders/{self.o}/finalize"))
+        self.assertEqual((metodo2, ruta2), ("PATCH", f"/order/orders/{self.o}/close"))  # finalizada no alcanza: Wispro la sigue mostrando
+        self.assertTrue(c2["feedback"]["body"].startswith("Orden cerrada"))
         self.assertEqual(c["order"], {"result": "failure"})
         self.assertEqual((c["feedback"]["creatable_id"], c["feedback"]["creatable_type"]), (U(501), "Employee"))
         self.assertTrue(c["feedback"]["body"].startswith("Quedó andando\n\nImágenes: https://traza.ejemplo/app/#ordenes/"))
@@ -401,9 +410,27 @@ class CompletarTest(TecnicosTest):
         d = self.ok("GET", f"/api/tecnicos/agenda?red={self.r}")
         self.assertNotIn(2, [o["numero"] for o in d["ordenes"]])
         self.assertEqual(self.pedir("POST", "/api/tecnicos/terminar", {**datos, "resultado": "success"})[0], 409)
-        self.assertEqual(len(self.wispro.escritos), 1)
+        self.assertEqual(len(self.wispro.escritos), 2)
         d = self.ver()  # las imágenes se siguen viendo
         self.assertEqual((d["abierta"], len(d["fotos"])), (False, 1))
+
+    def test_dice_si_wispro_no_la_cerro(self):
+        datos = {"red": self.r, "orden": self.o, "texto": "Listo", "resultado": "success"}
+        ruta, bien = ("PATCH", f"/order/orders/{self.o}/finalize"), self.wispro.escrituras[("PATCH", f"/order/orders/{self.o}/finalize")]
+        self.wispro.escrituras[ruta] = lambda c: (200, {"status": 200, "data": {}})  # contesta que sí y no hace nada
+        st, d = self.pedir("POST", "/api/tecnicos/terminar", datos)
+        self.assertEqual(st, 502)
+        self.assertIn("sigue abierta", d["error"])
+        self.wispro.escrituras[ruta], self.cierra = bien, "finalized"
+        self.assertTrue(self.ok("POST", "/api/tecnicos/terminar", datos)["avisos"][0].startswith("La orden quedó finalizada"))
+
+    def test_ya_finalizada_no_se_cierra_de_nuevo(self):  # si Wispro está configurado para cerrarla solo
+        def finalizar(c):
+            next(x for x in ORDENES if x["id"] == self.o)["state"] = "closed"
+            return 200, {"status": 200, "data": {}}
+        self.wispro.escrituras[("PATCH", f"/order/orders/{self.o}/finalize")] = finalizar
+        self.assertEqual(self.ok("POST", "/api/tecnicos/terminar", {"red": self.r, "orden": self.o, "texto": "Listo", "resultado": "success"})["avisos"], [])
+        self.assertEqual(len(self.wispro.escritos), 1)
 
     def test_terminar_firma_el_asignado(self):
         self.ok("POST", "/api/tecnicos/terminar", {"red": self.r, "orden": self.o, "texto": "Listo", "resultado": "success", "tecnico": U(999)})

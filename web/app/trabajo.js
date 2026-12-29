@@ -125,11 +125,11 @@ export function armarTrabajo({ pedir, el, borrador, firma, alCerrar, alAnotar })
     ocupar(true);
     decir(que === 'nota' ? 'Guardando…' : 'Cerrando…');
     try {
-      await pedir(`/api/tecnicos/${que}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      const d = await pedir(`/api/tecnicos/${que}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ red: o.red, [o.que]: o.id, texto: texto.value.trim(), tecnico: firma(o), ...mas }) });
       borrador.guardar(o.id, '');
       if (esta(o)) texto.value = '';
-      return true;
+      return d;
     } catch (err) {
       decir(err.message, true);
       return false;
@@ -176,7 +176,10 @@ export function armarTrabajo({ pedir, el, borrador, firma, alCerrar, alAnotar })
     const resultado = $('cierre').querySelector('input:checked')?.value;
     if (o.que === 'orden' && !resultado) decir('Elegí si se resolvió o no.', true);
     else if (!texto.value.trim()) decir('Antes de cerrar, escribí qué se hizo.', true);
-    else if (await mandar('terminar', o, o.que === 'orden' ? { resultado } : {})) alCerrar(o);
+    else {
+      const d = await mandar('terminar', o, o.que === 'orden' ? { resultado } : {});
+      if (d) alCerrar(o, d.avisos);
+    }
   });
 
   // La orden que se ve (o null). Con la misma, no toca nada: puede haber algo a medio escribir.

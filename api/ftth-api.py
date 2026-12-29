@@ -3360,6 +3360,9 @@ def wan_de_la_ont(eq: dict, c: dict):
     return mac_canonica(mac[2].hex()) if mac[1] == 0x04 else None, snmp_valor(ip[1], ip[2]) if ip[1] == 0x40 else None
 
 
+ALTA_VIEJA = 15 * 86400  # s: un contrato sin ONT hecho hace más (los de la migración, los de prueba) va aparte
+
+
 def faltan_alta(c: dict) -> list:
     return ([] if c.get("state") == "enabled" else ["habilitar el contrato"]) + [n for campo, n in ALTA_FALTAN if not c.get(campo)]
 
@@ -5725,11 +5728,12 @@ class Integraciones:
             out["notas"].sort(key=lambda n: momento(n["cuando"]) or 0)
         return out
 
-    def escribir_tecnicos(self, red_id: int, ref: str, texto: str, tecnico, usuario: str, enlace: str, resultado=None):
+    def escribir_tecnicos(self, red_id: int, ref: str, texto: str, tecnico, usuario: str, enlace: str, resultado=None) -> list:
         """Una nota en una orden o un reclamo o, con resultado, su cierre (success o failure en una
         orden, closed en un reclamo). Se manda una sola vez: si Wispro no contesta, no se sabe si
-        lo hizo, y repetirlo lo cargaría dos veces."""
+        lo hizo, y repetirlo lo cargaría dos veces. Devuelve los avisos."""
         w, da, o, r = self._abierto(red_id, ref, fresca=True)
+        avisos = []
         if (resultado == "closed") != (r is not None) and resultado is not None:
             raise ApiError(HTTPStatus.BAD_REQUEST, "Falta decir si se resolvió o no." if o else "Eso no es una orden.")
         if resultado == "closed":
@@ -5758,6 +5762,7 @@ class Integraciones:
             else:
                 feedback = {"body": cuerpo, **({"creatable_id": firma, "creatable_type": "Employee"} if firma else {})}
                 w._pedir(f"{w.url}/order/orders/{ref}/finalize", "PATCH", {"order": {"result": resultado}, "feedback": feedback})
+                avisos = self._cerrar_orden(w, ref, {**feedback, "body": f"Orden cerrada. {pie}"})
         except IntegracionError as err:
             if err.codigo is None or err.codigo >= 500:
                 raise ApiError(HTTPStatus.BAD_GATEWAY, f"No se sabe si Wispro lo guardó ({err}). Actualizá y fijate antes de repetirlo.") from None
@@ -5766,6 +5771,27 @@ class Integraciones:
             with self._candado:  # que la lista muestre enseguida lo que quedó
                 self._cache.pop((self._firma, "tecnicos", red_id), None)
         log.info("%s %s de la red %s: %s por %s", "reclamo" if r else "orden", ref, red_id, resultado or "nota", usuario)
+        return avisos
+
+    @staticmethod
+    def _cerrar_orden(w, ref: str, feedback: dict) -> list:
+        """Wispro separa finalizada de cerrada. Con la orden ya finalizada: la cierra, y comprueba cómo quedó."""
+        def estado():
+            hay = (o.get("state") for e in ("closed", "finalized", *ORDEN_ABIERTA) for o in w.todo("/order/orders", status_eq=e) if o.get("id") == ref)
+            return next(hay, None)
+
+        quedo = None
+        try:
+            quedo = estado()
+            if quedo == "finalized":
+                w._pedir(f"{w.url}/order/orders/{ref}/close", "PATCH", {"feedback": feedback})
+                quedo = estado()
+        except IntegracionError as err:
+            log.warning("orden %s: finalizada, sin poder cerrarla: Wispro %s", ref, err)
+        log.info("orden %s: quedó en Wispro como %s", ref, quedo)
+        if quedo in ORDEN_ABIERTA:
+            raise ApiError(HTTPStatus.BAD_GATEWAY, "Wispro contestó que sí, pero la orden sigue abierta. Cerrala desde Wispro.")
+        return [] if quedo == "closed" else ["La orden quedó finalizada, pero no se pudo comprobar que esté cerrada: miralo en Wispro."]
 
     @staticmethod
     def _escribir_reclamo(w, r: dict, cuerpo: str, cerrar: bool):
@@ -5869,11 +5895,13 @@ class Integraciones:
         for c in dw.contratos if dw is not None else []:
             anotada = registro.get(f"{red_id}/{c.get('id')}")
             reciente = anotada and ahora - anotada.get("inicio", 0) < ALTA_VISIBLE
+            creado = momento(c.get("created_at"))
             nueva = c.get("state") == "enabled" and c.get("dhcp_enabled") and not (c.get("ont_id") and c.get("mac_address"))
             paso = self._paso_alta(c, anotada)
             if (nueva or reciente) and paso != "listo":
                 d = dw.contrato(c)
-                out["altas"].append({"contrato": d["numero"], "nombre": d["cliente"], "direccion": d["direccion"], "paso": paso})
+                out["altas"].append({"contrato": d["numero"], "nombre": d["cliente"], "direccion": d["direccion"], "paso": paso,
+                                     "vieja": bool(creado and ahora - creado > ALTA_VIEJA and not reciente)})
         out["altas"].sort(key=lambda a: -(a["contrato"] or 0))
         return out
 
@@ -8717,8 +8745,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(HTTPStatus.BAD_REQUEST, "Escribí qué se hizo.")
             host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
             enlace = f"https://{host}/app/#{'reclamos' if es_reclamo else 'ordenes'}/{orden}/{red_id}" if hay and host else ""
-            integ.escribir_tecnicos(red_id, orden, texto, data.get("tecnico"), user, enlace, resultado)
-            return HTTPStatus.OK, {"ok": True}
+            avisos = integ.escribir_tecnicos(red_id, orden, texto, data.get("tecnico"), user, enlace, resultado)
+            return HTTPStatus.OK, {"ok": True, "avisos": avisos}
         raise ApiError(HTTPStatus.NOT_FOUND, "No existe esa ruta.")
 
     def send_json(self, status: int, payload):

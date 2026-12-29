@@ -116,8 +116,16 @@ class AltasTest(tecnicos.TecnicosTest):
         d = self.ok("GET", f"/api/tecnicos/altas?red={self.r}")
         self.assertTrue(d["habilitado"])
         self.assertEqual([(a["contrato"], a["paso"]) for a in d["altas"]], [(958, "ont"), (957, "ont")])
+        self.assertEqual([a["vieja"] for a in d["altas"]], [False, False])
         self.assertEqual(self.con_redes(f"/api/tecnicos/altas?red={self.r}", str(self.r)), (200, {"habilitado": False, "altas": [], "errores": []}))
         self.assertEqual(self.con_redes(f"/api/tecnicos/alta?red={self.r}&contrato=957", str(self.r))[0], 403)
+
+    def test_las_viejas_van_aparte(self):
+        self.lab.contratos[957]["created_at"] = "2026-11-29T10:00:00.000-03:00"  # de la migración: nunca tuvo ONT
+        self.lab.contratos[958]["created_at"] = api.now_iso()
+        api.Handler.integraciones._cache.clear()
+        d = self.ok("GET", f"/api/tecnicos/altas?red={self.r}")
+        self.assertEqual([(a["contrato"], a["vieja"]) for a in d["altas"]], [(958, False), (957, True)])
 
     def test_alta_completa(self):
         d = self.ver()

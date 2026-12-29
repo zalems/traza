@@ -132,3 +132,5 @@ fieldset input { width: 20px; min-height: 20px; accent-color: var(--primario); }
 #aviso-wifi:empty, #aviso-alta:empty, #aviso-nuevo:empty { display: none; }
 main:empty { display: none; }
 .hecha { color: var(--acento); font-weight: 650; }
+#version { display: block; width: calc(100% - 24px); max-width: 616px; min-height: 44px; margin: 10px auto 0; border-radius: 8px; font-weight: 650; }
+#version[hidden] { display: none; }

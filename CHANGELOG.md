@@ -1,5 +1,15 @@
 # Cambios
 
+## 0.33.0 · 29/12/2026
+
+Cambian la API y la app. El APK, la base y nginx no cambian.
+
+- **Cerrar una orden ahora se comprueba.** Wispro separa «finalizada» de «cerrada»: la app la finaliza, la cierra y
+  relee cómo quedó. Si sigue abierta lo dice, en lugar de dar por bueno que Wispro contestó que sí.
+- **Altas pendientes** cuenta solo las de los últimos 15 días y las empezadas desde la app. Los contratos viejos sin
+  ONT (la migración, las pruebas) quedan aparte, abajo.
+- **La app avisa cuando hay una versión nueva** y la carga con un toque: abierta en el teléfono seguía con la anterior.
+
 ## 0.32.0 · 29/12/2026
 
 Cambia la app, y la API con lo de 0.31.1. El APK, la base y nginx no cambian.
