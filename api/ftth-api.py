@@ -95,6 +95,11 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   GET    /api/tecnicos/alta/onts?red=ID&contrato=N   las ONT sin autorizar que ve la OLT del contrato
   POST   /api/tecnicos/alta            {red, contrato, serie, interfaz, mac?}: hace lo que falte en segundo plano (202)
   POST   /api/tecnicos/alta/nap        {red, contrato, nap}: la caja NAP del contrato en Wispro
+  GET    /api/tecnicos/contrato?red=ID&orden=UUID[&refrescar=1]   lo que se sabe del interesado de una orden de instalación:
+                                         {contrato (si ya tiene), impide, datos, planes}
+  POST   /api/tecnicos/contrato        {red, orden, nombre, documento, telefono, calle, numero, ciudad, plan, cliente?}:
+                                         crea el cliente y el contrato en Wispro (201 {contrato, avisos}); si se parece a
+                                         clientes que ya están, 200 {parecidos} y se repite con cliente = su id o «nuevo»
   GET    /api/tecnicos/wifi?red=ID&contrato=N   el WiFi de su ONT según el ACS, sin las claves: {estado (listo|no_esta|
                                          sin_ont|sin_acs), ont, redes, reglas, una_sola, haciendo, falla, confirmado}
   POST   /api/tecnicos/wifi            {red, contrato, nombre, nombre5?, clave}: lo cambia en segundo plano (202)
@@ -2739,6 +2744,29 @@ class Wispro:
             raise IntegracionError("creó la NAP pero no devolvió su id (se va a encontrar por el nombre)")
         return nap
 
+    def crear(self, ruta: str, dentro: str, campos: dict, hallar) -> dict:
+        """Crea algo y lo devuelve. La referencia no dice si los campos van sueltos o dentro de `dentro`:
+        si sueltos no vio ninguno («blank»), van dentro (como en crear_nap). Si contestó mal sin decir que lo rechaza, puede haberlo creado igual:
+        hallar() lo busca, para no crearlo dos veces."""
+        try:
+            try:
+                d = self._pedir(self.url + ruta, "POST", campos).get("data")
+            except IntegracionError as err:
+                if err.codigo not in (400, 422) or not re.search(r"\b(name|client|plan|ip)\w*: [^;]*(blank|blanco)", str(err)):
+                    raise
+                d = self._pedir(self.url + ruta, "POST", {dentro: campos}).get("data")
+            if isinstance(d, dict) and isinstance(d.get("id"), str) and UUID.fullmatch(d["id"]):
+                return d
+            falla = IntegracionError("respondió algo inesperado")
+        except IntegracionError as err:
+            if err.codigo in (400, 401, 403, 404, 409, 422):
+                raise
+            falla = err
+        hay = hallar()
+        if hay is None:
+            raise falla
+        return hay
+
     def total(self, ruta: str):
         """Cuántos hay en una colección, sin traerla."""
         data = self.get(ruta, page=1, per_page=1)
@@ -3231,9 +3259,36 @@ ALTA_ESPERA_APLICAR = 240
 ALTA_SIN_CAMBIO = 20  # si el estado del MikroTik no llegó a cambiar en este tiempo, ya había terminado
 ALTA_OLT_ESPERA, ALTA_OLT_TOTAL = 90, 120  # s: autorizar una ONT tarda lo que tarde la OLT
 ALTA_VISIBLE = 7 * 86400  # s que un alta sin terminar queda en la lista
-ALTA_FALTAN = (("ip", "la dirección IP"), ("mikrotik_interface_id", "la interfaz del MikroTik"),
-               ("server_configuration_id", "el servidor"), ("olt_id", "la OLT"), ("plan_id", "el plan"),
+# (la interfaz del MikroTik no: 5 de las 23 altas reales de diciembre no la tienen)
+ALTA_FALTAN = (("ip", "la dirección IP"), ("server_configuration_id", "el servidor"), ("olt_id", "la OLT"), ("plan_id", "el plan"),
                ("dhcp_enabled", "habilitar DHCP"), ("olt_wan_provisioning", "habilitar el aprovisionamiento de la WAN"))
+
+
+# Cargar el cliente y el contrato de un interesado: lo que no elige el técnico (servidor, OLT, VLAN, opciones)
+# va como en las últimas altas. Si alguna se cargó distinta no manda: vale lo de la mayoría.
+CONTRATO_COMO_LOS_OTROS = ("server_configuration_id", "mikrotik_interface_id", "olt_id", "navigation_vlan", "netmask", "dhcp_enabled", "olt_enabled",
+                           "olt_wan_provisioning", "olt_traffic_control_enabled", "server_traffic_control_enabled", "automatic_catv_control_enabled")
+CONTRATO_MUESTRA = 20  # cuántas altas se miran
+PLAN_EN_USO = 5  # contratos que tiene que tener un plan para ofrecerse
+CONTRATO_PIDE = (("nombre", "el nombre", 120), ("calle", "la calle", 120), ("numero", "el número de la casa", 20), ("ciudad", "la ciudad", 80))
+
+
+def modelo_contrato(contratos: list) -> dict:
+    """Lo que comparten las últimas altas: {campos fijos, address_state, address_country, address_city, red_ip ('10.46.0.')}."""
+    ultimas = sorted((c for c in contratos if c.get("dhcp_enabled") and c.get("ont_id") and isinstance(c.get("public_id"), int)),
+                     key=lambda c: -c["public_id"])[:CONTRATO_MUESTRA]
+
+    def comun(valores):
+        hay = Counter(v for v in valores if v not in (None, ""))
+        return hay.most_common(1)[0][0] if hay else None
+
+    m = {k: comun(c.get(k) for c in ultimas) for k in (*CONTRATO_COMO_LOS_OTROS, "address_state", "address_country", "address_city")}
+    m["red_ip"] = comun(x[1] for c in ultimas for x in [re.match(r"(\d+\.\d+\.\d+\.)\d+", str(c.get("ip") or ""))] if x)
+    return m
+
+
+def solo_digitos(valor) -> str:
+    return re.sub(r"\D", "", str(valor or ""))
 
 
 def mac_canonica(valor):
@@ -5866,6 +5921,170 @@ class Integraciones:
             if van > ALTA_ESPERA_APLICAR:
                 parar("El MikroTik todavía está aplicando los cambios. Esperá unos minutos y tocá «Seguir».")
 
+    # --- el cliente y el contrato de un interesado
+    def _interesado(self, red_id: int, orden: str, fresco: bool):
+        """(Wispro, DatosWispro, el prospecto, su interesado, el contrato que ya tenga o None)."""
+        w = self.wispro(red_id)
+        if w is None:
+            raise ApiError(HTTPStatus.CONFLICT, "Esta red no está conectada con Wispro.")
+        da = DatosAgenda(w) if fresco else self._guardado(("tecnicos", red_id), VIVE_AGENDA, lambda: DatosAgenda(w))
+        o = next((o for o in da.ordenes if o.get("id") == orden), None)
+        p = da.prospectos.get((o or {}).get("orderable_id"))
+        if o is None or p is None or o.get("kind") != "installation":
+            raise ApiError(HTTPStatus.CONFLICT, "Esa orden no es una instalación pendiente de un interesado.")
+        dw = self._traer_wispro(w) if fresco else self.datos_wispro(red_id)[0]
+        anotado = self._registro_altas().get(f"{red_id}/prospecto/{p['id']}") or {}
+        for cid in (p.get("contract_id"), anotado.get("contrato")):
+            if cid and cid not in dw.por_id and not fresco:
+                dw = self.datos_wispro(red_id, True)[0]
+            if cid in dw.por_id:
+                return w, dw, p, da.interesados.get(p.get("lead_id")) or {}, dw.por_id[cid]
+        return w, dw, p, da.interesados.get(p.get("lead_id")) or {}, None
+
+    @staticmethod
+    def _impide_contrato(p: dict):
+        """Por qué no se puede cargar desde la app, o None."""
+        servicios = [s for s in p.get("services") or [] if isinstance(s, dict)]
+        if len(servicios) > 1 or any(s.get("kind") != "plan" or s.get("invoicing_discount_id") for s in servicios):
+            return "El interesado tiene descuentos u otros servicios además del plan: el contrato lo tiene que cargar la oficina."
+        g = p.get("gps_point") if isinstance(p.get("gps_point"), dict) else {}
+        if not ubicacion(g.get("latitude"), g.get("longitude")):
+            return "El interesado no tiene la ubicación cargada en Wispro: hay que marcarla ahí."
+        return None
+
+    def _planes_contrato(self, w, dw, p: dict) -> list:
+        pedido = next((s.get("serviceable_id") for s in p.get("services") or [] if isinstance(s, dict)), None)
+        usos = Counter(c.get("plan_id") for c in dw.contratos)
+        return sorted(({"id": x["id"], "nombre": texto_corto(x.get("name"), 80) or "Sin nombre"} for x in w.todo("/plans")
+                       if x.get("id") and (usos[x["id"]] >= PLAN_EN_USO or x["id"] == pedido)), key=lambda x: x["nombre"])
+
+    def contrato_tecnicos(self, red_id: int, orden: str, refrescar: bool) -> dict:
+        if refrescar:
+            self.olvidar(("tecnicos", red_id))
+        w, dw, p, lead, c = self._interesado(red_id, orden, False)
+        if c is not None:
+            return {"contrato": c.get("public_id"), "impide": None, "datos": None, "planes": []}
+        g = p.get("gps_point") if isinstance(p.get("gps_point"), dict) else {}
+        planes = self._planes_contrato(w, dw, p)
+        pedido = next((s.get("serviceable_id") for s in p.get("services") or [] if isinstance(s, dict)), None)
+        return {"contrato": None, "impide": self._impide_contrato(p), "planes": planes,
+                "datos": {"nombre": texto_corto(lead.get("name"), 120) or "", "documento": solo_digitos(lead.get("national_identification_number")),
+                          "telefono": telefono_de(lead) or "", "calle": texto_corto(g.get("street"), 120) or "", "numero": texto_corto(g.get("number"), 20) or "",
+                          "ciudad": texto_corto(g.get("city"), 80) or modelo_contrato(dw.contratos)["address_city"] or "",
+                          "plan": pedido if any(x["id"] == pedido for x in planes) else None}}
+
+    @staticmethod
+    def _parecidos(dw, documento: str, telefono: str, nombre: str) -> list:
+        """Clientes que podrían ser la misma persona, el del mismo documento primero."""
+        out = []
+        for i, cli in dw.clientes.items():
+            suyos = {solo_digitos(cli.get(k))[-6:] for k in ("phone_mobile", "phone") if len(solo_digitos(cli.get(k))) >= 6}
+            por = ("documento" if solo_digitos(cli.get("national_identification_number")) == documento
+                   else "nombre" if normalizado(cli.get("name") or "") == normalizado(nombre)
+                   else "teléfono" if solo_digitos(telefono)[-6:] in suyos else None)
+            if por:
+                out.append({"id": i, "nombre": texto_corto(cli.get("name"), 120) or "Sin nombre", "por": por,
+                            "contratos": sorted(c["public_id"] for c in dw.contratos if c.get("client_id") == i and isinstance(c.get("public_id"), int))})
+        return sorted(out, key=lambda x: ("documento", "nombre", "teléfono").index(x["por"]))[:6]
+
+    def cargar_contrato(self, red_id: int, orden: str, data: dict, usuario: str) -> dict:
+        """{contrato, avisos}, o {parecidos} si primero hay que decidir quién es. Se puede repetir: retoma lo que faltó."""
+        d = {}
+        for campo, dice, largo in CONTRATO_PIDE:
+            d[campo] = data[campo].strip() if isinstance(data.get(campo), str) else ""
+            if not d[campo] or len(d[campo]) > largo:
+                raise ApiError(HTTPStatus.BAD_REQUEST, f"Falta {dice}." if not d[campo] else f"Es demasiado largo: {dice}.")
+        documento = solo_digitos(data.get("documento"))
+        if not 7 <= len(documento) <= 11:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "El documento lleva de 7 a 11 números.")
+        telefono = data["telefono"].strip() if isinstance(data.get("telefono"), str) else ""
+        if not re.fullmatch(r"[\d\s()+.-]{8,30}", telefono) or not 8 <= len(solo_digitos(telefono)) <= 15:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "El teléfono va con el código de área.")
+        with self._candado:
+            turno = self._altas_red.setdefault((red_id, "contratos"), threading.Lock())
+        with turno:  # de a uno: dos altas a la vez no se llevan la misma IP
+            try:
+                return self._cargar_contrato(red_id, orden, d, documento, telefono, data.get("plan"), data.get("cliente"), usuario)
+            except OSError:
+                raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "No se pudo anotar el alta en el servidor.") from None
+            except IntegracionError as err:
+                raise ApiError(HTTPStatus.BAD_GATEWAY, f"Wispro {err}. Se puede repetir: sigue desde donde quedó.") from None
+            finally:
+                self.olvidar(("wispro", red_id))
+                self.olvidar(("tecnicos", red_id))
+
+    def _cargar_contrato(self, red_id, orden, d, documento, telefono, plan, elegido, usuario) -> dict:
+        w, dw, p, _, c = self._interesado(red_id, orden, True)
+        if c is not None:
+            return {"contrato": c.get("public_id"), "avisos": []}
+        if self._impide_contrato(p):
+            raise ApiError(HTTPStatus.CONFLICT, self._impide_contrato(p))
+        if plan not in {x["id"] for x in self._planes_contrato(w, dw, p)}:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Elegí el plan.")
+        clave = f"prospecto/{p['id']}"
+        cliente = (self._registro_altas().get(f"{red_id}/{clave}") or {}).get("cliente")
+        if cliente not in dw.clientes:
+            parecidos = self._parecidos(dw, documento, telefono, d["nombre"])
+            cliente = elegido if elegido in {x["id"] for x in parecidos} else None
+            if cliente is None and any(x["por"] == "documento" for x in parecidos) and elegido is not None:
+                raise ApiError(HTTPStatus.CONFLICT, "Ya hay un cliente con ese documento: usá ese o corregí el número.")
+            if cliente is None and parecidos and elegido != "nuevo":
+                return {"parecidos": parecidos}
+        # Si la oficina ya le cargó el contrato, es ese: no se hace otro.
+        suyo = next((x for x in dw.contratos if cliente and x.get("client_id") == cliente and x.get("state") == "enabled" and not x.get("ont_id")), None)
+        if suyo is not None:
+            raise ApiError(HTTPStatus.CONFLICT, f"Ese cliente ya tiene el contrato #{suyo.get('public_id')} sin instalar: seguí con ese, en «Altas pendientes».")
+        modelo = modelo_contrato(dw.contratos)
+        servidor, desde = modelo["server_configuration_id"], modelo["red_ip"]
+        if not (servidor and desde and modelo["olt_id"]):
+            raise ApiError(HTTPStatus.CONFLICT, "En Wispro no hay altas anteriores de donde tomar la configuración: cargalo desde ahí.")
+        _, ips = pedir_json(f"{w.url}/mikrotiks/{servidor}/free_ips?{urlencode({'ip_cont': desde})}", {"Authorization": w.token}, ESPERA_WISPRO, TOTAL_WISPRO)
+        ips = ips.get("data") if isinstance(ips, dict) else ips
+        usadas = {str(x.get("ip") or "").split("/")[0] for x in dw.contratos}
+        libres = [i for i in ips if isinstance(i, str) and i.startswith(desde) and i not in usadas] if isinstance(ips, list) else []
+        if not libres:
+            raise ApiError(HTTPStatus.CONFLICT, f"Wispro no dio ninguna IP libre en {desde}0/24: avisá a la oficina.")
+        g = p["gps_point"]
+        punto = {"latitude": str(g["latitude"]), "longitude": str(g["longitude"])}
+        if cliente is None:
+            nuevo = {"name": d["nombre"], "national_identification_number": documento, "phone_mobile": telefono, "street": d["calle"], "number": d["numero"],
+                     "city": d["ciudad"], **({"state": modelo["address_state"]} if modelo["address_state"] else {}), **punto}
+            cliente = w.crear("/clients", "client", nuevo, lambda: next((x for x in w.todo("/clients") if x.get("id") not in dw.clientes
+                                                               and normalizado(x.get("name") or "") == normalizado(d["nombre"])), None))["id"]
+            self._anotar_alta(red_id, clave, cliente=cliente, usuario=usuario, inicio=int(time.time()))
+        campos = {**{k: modelo[k] for k in CONTRATO_COMO_LOS_OTROS if modelo[k] is not None}, "client_id": cliente, "plan_id": plan, "state": "enabled",
+                  "address_street": d["calle"], "address_number": d["numero"], "address_city": d["ciudad"],
+                  **{k: modelo[k] for k in ("address_state", "address_country") if modelo[k]}, **punto}
+        for n, ip in enumerate(libres[:3]):
+            try:
+                c = w.crear("/contracts", "contract", {**campos, "ip": ip}, lambda: next((x for x in w.todo("/contracts") if x.get("id") not in dw.por_id
+                                                                              and x.get("client_id") == cliente), None))
+                break
+            except IntegracionError as err:  # otro se la llevó en el medio: la siguiente
+                if n == len(libres[:3]) - 1 or not re.search(r"\bip\b", str(err), re.I):
+                    raise
+        cid, avisos = c["id"], []
+        self._anotar_alta(red_id, clave, cliente=cliente, contrato=cid, usuario=usuario, inicio=int(time.time()))
+        log.info("contrato de la orden %s de la red %s cargado por %s", orden, red_id, usuario)
+
+        def no_quedo(c):  # (la ubicación vuelve con otra cantidad de decimales)
+            return {k: v for k, v in campos.items() if k not in punto and str(c.get(k)) != str(v)}
+
+        try:
+            c = self._releer(w, cid)
+            if no_quedo(c):
+                w._pedir(f"{w.url}/contracts/{cid}", "PUT", no_quedo(c))
+                c = self._releer(w, cid)
+            if no_quedo(c):
+                avisos.append(f"Wispro no guardó algunos datos del contrato ({', '.join(no_quedo(c))}): revisalo ahí.")
+        except IntegracionError as err:
+            avisos.append(f"El contrato quedó cargado, pero no se pudo comprobar: Wispro {err}.")
+        try:
+            w._pedir(f"{w.url}/sale_desk/prospects/{p['id']}", "PATCH", {"prospect": {"contract_id": cid}})
+        except IntegracionError:
+            avisos.append("El contrato quedó cargado, pero Wispro no lo vinculó con el interesado: en la Mesa de ventas va a seguir pendiente.")
+        return {"contrato": c.get("public_id"), "avisos": avisos}
+
     # --- el WiFi
     def _ruta_acs(self) -> str:
         return os.path.join(os.path.dirname(os.path.abspath(self.ruta)), "acs.json")
@@ -8035,6 +8254,14 @@ class Handler(BaseHTTPRequestHandler):
             return HTTPStatus.OK, integ.altas_tecnicos(red_id, q("refrescar") == "1")
         if not habilitado:
             raise ApiError(HTTPStatus.FORBIDDEN, "Las altas desde la app están en prueba: por ahora las hace quien administra.")
+        if path == "/api/tecnicos/contrato":
+            orden = data.get("orden") if method == "POST" else q("orden")
+            if not isinstance(orden, str) or not UUID.fullmatch(orden):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Orden inválida.")
+            if method == "GET":
+                return HTTPStatus.OK, integ.contrato_tecnicos(red_id, orden, q("refrescar") == "1")
+            hecho = integ.cargar_contrato(red_id, orden, data, user)
+            return HTTPStatus.CREATED if "contrato" in hecho else HTTPStatus.OK, hecho
         numero = int_value(data.get("contrato") if method == "POST" else q("contrato"), "contrato")
         if path == "/api/tecnicos/alta" and method == "GET":
             return HTTPStatus.OK, integ.alta_tecnicos(red_id, numero)
@@ -8335,7 +8562,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.route_olt(path, q)
         if path in ("/api/tecnicos/orden", "/api/tecnicos/foto", "/api/tecnicos/nota", "/api/tecnicos/terminar"):
             return self.route_ordenes(method, path, q, user)
-        if path in ("/api/tecnicos/altas", "/api/tecnicos/alta", "/api/tecnicos/alta/onts", "/api/tecnicos/alta/nap", "/api/tecnicos/wifi"):
+        if path in ("/api/tecnicos/altas", "/api/tecnicos/alta", "/api/tecnicos/alta/onts", "/api/tecnicos/alta/nap", "/api/tecnicos/wifi",
+                    "/api/tecnicos/contrato"):
             return self.route_altas(method, path, q, user)
         if path in ("/api/tecnicos/agenda", "/api/tecnicos/clientes") and method == "GET":
             if self.integraciones is None:

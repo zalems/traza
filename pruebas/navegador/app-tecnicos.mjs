@@ -46,6 +46,8 @@ let sinSenal = false;
 const [fotos, subidas, escritos] = [[], [], []];
 let altas = { habilitado: false, altas: [], errores: [] };
 let wifi = { estado: 'no_esta', redes: [], una_sola: false, haciendo: false, falla: null, confirmado: null };
+let contrato = null; // lo que contesta el servidor del interesado de la orden 3
+let respuestas = []; // y lo que contesta al cargarlo
 let alta = null; // lo que contesta el servidor del contrato 957
 async function pagina(ancho = 390, claro = false) {
   const ctx = await browser.newContext({ viewport: { width: ancho, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, locale: 'es-AR' });
@@ -74,6 +76,11 @@ async function pagina(ancho = 390, claro = false) {
       return json(200, { ok: true });
     }
     if (u.pathname === '/api/tecnicos/altas') return json(200, altas);
+    if (u.pathname === '/api/tecnicos/contrato' && metodo === 'POST') {
+      escritos.push([u.pathname, route.request().postDataJSON()]);
+      return json(...respuestas.shift());
+    }
+    if (u.pathname === '/api/tecnicos/contrato') return json(200, contrato);
     if (u.pathname === '/api/tecnicos/wifi' && metodo === 'POST') {
       escritos.push([u.pathname, route.request().postDataJSON()]);
       wifi = { ...wifi, haciendo: true, falla: null };
@@ -277,9 +284,37 @@ alta = { paso: 'ont', faltan: [], haciendo: null, falla: null, ont: null, mac: n
   cliente: { ...ana, nombre: 'Ríos Marta', contrato: 957, sn: null, ont: null, nap: null, puerto: null } };
 AGENDA.ordenes.push(orden(9, { tipo: 'installation', cliente: alta.cliente }));
 const v = await pagina();
+contrato = { contrato: null, impide: null, planes: [{ id: 'p20', nombre: 'PLAN FULL 20 M' }, { id: 'p50', nombre: 'PLAN PREMIUM 50 M' }],
+  datos: { nombre: 'Suárez Carla', documento: '', telefono: '3476 400111', calle: 'Belgrano', numero: '1250', ciudad: 'Carcarañá', plan: 'p50' } };
 await v.goto(`${BASE}/app/#ordenes/o3`);
-await v.waitForFunction(() => /cargar el cliente y el contrato en Wispro/.test(document.querySelector('main').textContent));
-comprobar(true, 'la orden de un interesado sin contrato dice qué falta para el alta');
+await v.click('a[href="#cargar/o3"]');
+await v.waitForSelector('#form-contrato');
+comprobar(await v.inputValue('#c-nombre') === 'Suárez Carla' && await v.inputValue('#c-plan') === 'p50' && await entra(v), 'el contrato de un interesado, con lo que ya se sabe');
+await v.click('#cargar-contrato');
+comprobar(!escritos.some(([r]) => r === '/api/tecnicos/contrato') && /Documento/.test(await v.textContent('#aviso-nuevo')), 'sin el documento no se manda');
+await v.fill('#c-documento', '30111222');
+await v.click('#actualizar');
+await v.waitForTimeout(400);
+comprobar(await v.inputValue('#c-documento') === '30111222', 'actualizar no borra lo escrito');
+await v.screenshot({ path: `${CAPTURAS}app-contrato.png`, fullPage: true });
+respuestas = [[502, { error: 'Wispro respondió 500. Se puede repetir: sigue desde donde quedó.' }],
+  [200, { parecidos: [{ id: 'c1', nombre: 'Suárez, Carla Beatriz', por: 'teléfono', contratos: [120] }] }], [201, { contrato: 968, avisos: ['Wispro no lo vinculó con el interesado.'] }]];
+await v.click('#cargar-contrato');
+await v.waitForFunction(() => /Se puede repetir/.test(document.querySelector('#aviso-nuevo').textContent));
+comprobar(await v.inputValue('#c-documento') === '30111222', 'si falla, no hay que escribir todo de nuevo');
+await v.click('#cargar-contrato');
+await v.waitForSelector('#es-otra');
+comprobar(/Mismo teléfono, contrato #120/.test(await v.textContent('#nuevo')), 'avisa si ya hay alguien parecido');
+await v.screenshot({ path: `${CAPTURAS}app-contrato-parecido.png`, fullPage: true });
+await v.click('#es-otra');
+await v.waitForSelector('#nuevo a[href="#altas/968"]');
+comprobar(escritos.at(-1)[1].cliente === 'nuevo' && escritos.at(-1)[1].documento === '30111222' && escritos.at(-1)[1].orden === 'o3', 'lo carga como cliente nuevo');
+comprobar(/no lo vinculó/.test(await v.textContent('#nuevo')) && !/null|undefined|false|NaN/.test(await v.textContent('#nuevo')), 'y de ahí a la ONT, con lo que haya que revisar');
+await v.screenshot({ path: `${CAPTURAS}app-contrato-listo.png`, fullPage: true });
+contrato = { ...contrato, impide: 'El interesado no tiene la ubicación cargada en Wispro.' };
+await v.reload();
+await v.waitForFunction(() => /no tiene la ubicación/.test(document.querySelector('#nuevo').textContent));
+comprobar(await v.locator('#form-contrato').count() === 0, 'si no se puede cargar desde la app, dice por qué');
 await v.goto(`${BASE}/app/#ordenes/o9`);
 await v.waitForSelector('a[href="#altas/957"]');
 comprobar(/Dar el alta/.test(await v.textContent('a[href="#altas/957"]')), 'de la orden se llega al alta');

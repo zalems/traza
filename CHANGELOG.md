@@ -1,5 +1,19 @@
 # Cambios
 
+## 0.28.0 · 29/12/2026
+
+Cargar el cliente y el contrato de una instalación desde la app de los técnicos. Cambian la API y la app.
+El APK, la base y nginx no cambian. Está probado contra un Wispro simulado: falta el primer contrato
+real, y por eso **solo lo ve quien administra**.
+
+- **De la orden de un interesado sin contrato** se pasa a «Cargar cliente y contrato»: vienen puestos
+  los datos que ya tiene Wispro, se revisan y se elige el plan. La oficina lo puede seguir cargando como siempre.
+- **Lo demás lo pone el servidor**, como en las últimas altas: IP libre, servidor, OLT, VLAN y opciones.
+- **No carga dos veces:** si ya hay un cliente con ese documento, nombre o teléfono, pregunta si es el mismo.
+  Si algo falla en el medio, se repite y sigue desde donde quedó.
+- Si el interesado tiene descuentos u otros servicios, avisa que lo tiene que cargar la oficina.
+- Un contrato sin la interfaz del MikroTik ya no frena el alta: varias altas reales no la tienen.
+
 ## 0.27.2 · 28/12/2026
 
 - **Una instalación, de punta a punta:** de la orden se pasa al alta, de ahí al WiFi y, al terminar,

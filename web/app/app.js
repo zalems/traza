@@ -1,16 +1,17 @@
 // La app de los técnicos: órdenes, reclamos, clientes y caídas, para mirar desde el teléfono.
 // Lee /api/tecnicos/… y /api/olt/caidas; escribe lo de una orden o un reclamo
-// (trabajo.js), las altas (altas.js) y el WiFi (wifi.js).
+// (trabajo.js), el contrato de un interesado (contrato.js), las altas (altas.js) y el WiFi (wifi.js).
 import { duracion, filtrar, ordenar } from '../js/caidas.js';
 import { detalleCaida } from '../js/causas.js';
 import { comoLlegar, datosCliente as filasCliente, datosOrden, datosReclamo, deTecnico, fecha, leerRuta, porDia, ruta, senal, telefono,
   FALTA_ALTA, textoEstado, tipoOrden, whatsapp } from './agenda.js';
 import { armarAlta } from './altas.js';
+import { armarContrato } from './contrato.js';
 import { armarTrabajo } from './trabajo.js';
 import { armarWifi } from './wifi.js';
 
 const $ = (id) => document.getElementById(id);
-const TITULOS = { ordenes: 'Órdenes', reclamos: 'Reclamos', clientes: 'Clientes', caidas: 'Caídas', altas: 'Altas' };
+const TITULOS = { ordenes: 'Órdenes', reclamos: 'Reclamos', clientes: 'Clientes', caidas: 'Caídas', altas: 'Altas', cargar: 'Cliente y contrato' };
 const REFRESCO_MS = 60000;
 const LIMITE_MS = 45000;
 
@@ -128,9 +129,9 @@ function altasPendientes() {
     el('p', { class: 'ver', 'aria-hidden': 'true' }, 'Ver las altas')) : null;
 }
 // De la orden al alta: si ya está dada se puede volver igual (la caja NAP, el WiFi).
-function alAlta({ tipo, cliente: c }) {
+function alAlta({ id, tipo, cliente: c }) {
   if (!estado.altas?.habilitado || !c) return null;
-  if (c.prospecto) return tipo === 'installation' ? el('p', { class: 'aviso' }, 'Para dar el alta falta cargar el cliente y el contrato en Wispro. Cuando estén, aparece en «Altas pendientes».') : null;
+  if (c.prospecto) return tipo === 'installation' ? enlace('cargar', id, 'Cargar cliente y contrato') : null;
   if (!c.contrato) return null;
   if (estado.altas.altas.some((a) => a.contrato === c.contrato)) return enlace('altas', c.contrato, 'Dar el alta');
   return tipo === 'installation' ? enlace('altas', c.contrato, 'Ver el alta y el WiFi') : null;
@@ -189,7 +190,7 @@ function fichaPorContrato(contrato) {
 function detalle() {
   const { seccion, id } = estado;
   if (estado.red === null) return [];
-  if (seccion === 'altas') return []; // va aparte, en altas.js
+  if (seccion === 'altas' || seccion === 'cargar') return []; // van aparte, en altas.js y contrato.js
   if (seccion === 'clientes') return [fichaPorContrato(id)];
   const de = seccion === 'caidas' ? 'caidas' : 'agenda';
   if (!estado[de]) return estado.fallas[de] ? [] : [vacio('Leyendo…')];
@@ -218,6 +219,7 @@ function detalle() {
 function tituloDetalle() {
   const { seccion, id, agenda } = estado;
   if (seccion === 'altas') return `Alta #${id}`;
+  if (seccion === 'cargar') return TITULOS.cargar;
   if (seccion === 'clientes') return `Cliente #${id}`;
   if (seccion === 'caidas') return 'Caída';
   const x = agenda?.[seccion].find((y) => String(y.id) === id);
@@ -244,6 +246,7 @@ function cuerpo() {
     if (!estado.altas.habilitado) return [vacio('Las altas desde la app están en prueba: por ahora las da quien administra.')];
     return estado.altas.altas.length ? estado.altas.altas.map(tarjetaAlta) : [vacio('No hay altas pendientes.')];
   }
+  if (estado.seccion === 'cargar') return [vacio('Se carga desde la orden de instalación.')];
   if (!a) return estado.fallas.agenda ? [] : [vacio('Leyendo Wispro…')];
   if (!a.configurada.wispro) return [vacio('Esta red no está conectada con Wispro.')];
   const mios = deTecnico(a[estado.seccion], estado.quien);
@@ -255,7 +258,7 @@ function cuerpo() {
 
 function avisos() {
   const de = { ordenes: 'agenda', reclamos: 'agenda', clientes: 'clientes', caidas: 'caidas', altas: 'altas' }[estado.seccion];
-  if (estado.seccion === 'altas' && estado.id !== null) return [];
+  if (['altas', 'cargar'].includes(estado.seccion) && estado.id !== null) return [];
   return [estado.fallas[de], ...(estado[de]?.errores ?? [])].filter(Boolean).map((t) => el('p', { class: 'aviso', role: 'status' }, t));
 }
 
@@ -284,6 +287,8 @@ const mostrarTrabajo = armarTrabajo({
 const mostrarAlta = armarAlta({ pedir: leer, el, fichaCliente, alCambiar: () => cargar(),
   alVer: (contrato, paso) => { estado.conOnt = paso === 'listo' ? contrato : null; mostrarWifi(loDelWifi()); dibujarCierre(); } });
 const mostrarWifi = armarWifi({ pedir: leer, el });
+const mostrarContrato = armarContrato({ pedir: leer, el, alCargar: () => cargar(true) });
+const loDelContrato = () => (estado.seccion === 'cargar' && estado.id !== null && estado.red !== null ? { red: estado.red, orden: estado.id } : null);
 const loDelAlta = () => (estado.seccion === 'altas' && /^\d{1,9}$/.test(estado.id ?? '') && estado.red !== null ? { red: estado.red, contrato: Number(estado.id) } : null);
 // El WiFi se cambia al terminar un alta y desde la ficha de un cliente, para quien da las altas.
 const loDelWifi = () => {
@@ -299,7 +304,7 @@ const sinCerradas = () => {
 function dibujar() {
   const abierto = estado.id !== null;
   $('titulo').textContent = abierto ? tituloDetalle() : TITULOS[estado.seccion];
-  $('volver').hidden = !abierto && estado.seccion !== 'altas';
+  $('volver').hidden = !abierto && !['altas', 'cargar'].includes(estado.seccion);
   $('buscar').hidden = abierto || estado.seccion !== 'clientes';
   $('quien').hidden = !['ordenes', 'reclamos'].includes(estado.seccion);
   $('filtros').hidden = abierto || ($('quien').hidden && $('red').hidden);
@@ -310,12 +315,13 @@ function dibujar() {
     reclamos: estado.agenda && deTecnico(estado.agenda.reclamos, estado.quien).length,
     caidas: estado.caidas?.cuentas?.ahora };
   for (const b of document.querySelectorAll('nav button')) {
-    if (b.dataset.ir === (estado.seccion === 'altas' ? 'ordenes' : estado.seccion)) b.setAttribute('aria-current', 'page');
+    if (b.dataset.ir === (['altas', 'cargar'].includes(estado.seccion) ? 'ordenes' : estado.seccion)) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
     const n = b.querySelector('b');
     if (n) n.textContent = cuantos[b.dataset.ir] ?? '';
   }
   mostrarTrabajo(loAbierto());
+  mostrarContrato(loDelContrato());
   mostrarAlta(loDelAlta());
   mostrarWifi(loDelWifi());
   dibujarCierre();
@@ -402,11 +408,12 @@ for (const b of document.querySelectorAll('nav button')) b.addEventListener('cli
 addEventListener('hashchange', ir);
 function volver() {
   if (camino.length > 1) history.back();
-  else location.replace(`#${estado.seccion === 'altas' && estado.id === null ? 'ordenes' : estado.seccion}`);
+  else location.replace(`#${estado.seccion === 'cargar' || (estado.seccion === 'altas' && estado.id === null) ? 'ordenes' : estado.seccion}`);
 }
 $('volver').addEventListener('click', volver);
 $('actualizar').addEventListener('click', () => {
   for (const f of estado.fichas.values()) f.cuando = 0;
+  mostrarContrato(loDelContrato(), true);
   mostrarAlta(loDelAlta(), true);
   mostrarWifi(loDelWifi(), true);
   cargar(true);
