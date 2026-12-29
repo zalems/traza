@@ -430,11 +430,25 @@ comprobar(!/Clave1234/.test(await v.content()) && !(await v.evaluate(() => JSON.
 await v.screenshot({ path: `${CAPTURAS}app-wifi-listo.png`, fullPage: true });
 // De ahí a cerrar la orden, y de la orden otra vez al alta aunque ya no esté pendiente.
 altas = { ...altas, altas: altas.altas.filter((a) => a.contrato !== 957) };
+Object.assign(alta.cliente, { sn: 'HWTC11112222', ip: '10.46.0.9' });
 await v.click('#actualizar');
 await v.click('#su-orden a[href="#ordenes/o9"]');
 await v.waitForFunction(() => /Ver el alta y el WiFi/.test(document.querySelector('a[href="#altas/957"]')?.textContent ?? ''));
 comprobar(await v.isVisible('#trabajo') && !(await v.isVisible('#su-orden')), 'terminada el alta se pasa a cerrar la orden, y se puede volver');
 await v.screenshot({ path: `${CAPTURAS}app-alta-orden.png`, fullPage: true });
+// Un toque cierra la orden del alta hecha.
+await v.goto(`${BASE}/app/#ordenes`);
+await v.waitForFunction(() => /Alta hecha: falta cerrar la orden/.test(document.querySelector('main').textContent));
+comprobar(await v.locator('text=Alta hecha: falta cerrar').count() === 1, 'la lista dice qué altas ya están hechas');
+await v.screenshot({ path: `${CAPTURAS}app-alta-hecha-lista.png` });
+await v.click('a[href="#ordenes/o9"]');
+await v.waitForSelector('.cierre-alta button');
+await v.screenshot({ path: `${CAPTURAS}app-alta-cerrar.png`, fullPage: true });
+await v.click('.cierre-alta button');
+await v.waitForFunction(() => /Orden 9 cerrada/.test(document.querySelector('main').textContent));
+const alTerminar = escritos.at(-1);
+comprobar(alTerminar[0] === '/api/tecnicos/terminar' && alTerminar[1].orden === 'o9' && alTerminar[1].resultado === 'success' && /Alta hecha\. Contrato #957/.test(alTerminar[1].texto) && !/null|undefined/.test(alTerminar[1].texto), 'cierra la orden con lo que se hizo');
+comprobar(await v.locator('a[href="#ordenes/o9"]').count() === 0, 'y sale de las pendientes');
 await v.goto(`${BASE}/app/#clientes/391`);
 await v.waitForSelector('#wifi-nombre');
 comprobar(await v.locator('#wifi .aviso').count() === 0, 'también desde la ficha del cliente, sin avisos de antes');

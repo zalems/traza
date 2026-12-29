@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.32.0 · 29/12/2026
+
+Cambia la app, y la API con lo de 0.31.1. El APK, la base y nginx no cambian.
+
+- **El alta terminada cierra su orden con un toque.** La lista dice «Alta hecha: falta cerrar la orden», y el botón la
+  cierra en Wispro con el contrato, la ONT, la IP y la caja NAP. También se pueden agregar notas o fotos antes.
+
 ## 0.31.1 · 29/12/2026
 
 Ajustes con lo que mostró el Wispro real. Cambian la API y la app; sigue siendo **solo para quien administra**.
