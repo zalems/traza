@@ -307,6 +307,18 @@ class CompletarTest(TecnicosTest):
             return 200, {"status": 200, "data": dict(r)}
 
         self.wispro.escrituras[("PUT", f"/help_desk/issues/{r['id']}")] = put
+        self.crea = "bien"
+
+        def crear(c):
+            if self.crea == "rechaza":
+                return 200, {"status": 422, "errors": {"base": ["no se puede"]}}
+            ORDENES.append(orden(90, **{"start_at": None, "end_at": None, "employee_id": None, **c["order"]}))
+            return (500, {"message": "boom"}) if self.crea == "contesta mal" else (200, {"status": 200, "data": dict(ORDENES[-1])})
+
+        cambiar = lambda **mas: lambda c: (next(x for x in ORDENES if x["id"] == U(690)).update({**c.get("order", {}), **mas}), (200, {"status": 200, "data": {}}))[1]  # noqa: E731
+        self.wispro.escrituras[("POST", "/order/orders")] = crear
+        for paso, mas in (("schedule", {}), ("finalize", {"state": "finalized"}), ("close", {"state": "closed"})):
+            self.wispro.escrituras[("PATCH", f"/order/orders/{U(690)}/{paso}")] = cambiar(**mas)
         return r
 
     def test_cerrar_un_reclamo(self):
@@ -315,16 +327,52 @@ class CompletarTest(TecnicosTest):
         datos = {"red": self.r, "reclamo": r["id"], "texto": "Se cambió <la> ONT", "tecnico": U(502)}
         self.assertEqual(self.pedir("POST", "/api/tecnicos/terminar", {**datos, "texto": " "})[0], 400)
         self.ok("POST", "/api/tecnicos/terminar", datos)
-        (metodo, ruta, c), = self.wispro.escritos
-        self.assertEqual((metodo, ruta, c["state"]), ("PUT", f"/help_desk/issues/{r['id']}", "closed"))
-        self.assertEqual(self.wispro.consultas, [{"state": ["closed"]}])  # la referencia lo pide en la dirección
-        self.assertTrue(c["description"].startswith("Sin internet\n\n"), c)  # lo que había sigue
-        self.assertIn("Se cambió <la> ONT", c["description"])
-        self.assertIn("Nino Técnico, desde la app (usuario ana)", c["description"])
-        self.assertIn(f"/app/#reclamos/{r['id']}/{self.r}", c["description"])
+        # Lo escrito va en una orden del ticket, con su técnico; la descripción del ticket no se toca.
+        o = f"/order/orders/{U(690)}"
+        self.assertEqual([(m, x) for m, x, _ in self.wispro.escritos], [("POST", "/order/orders"), ("PATCH", o + "/schedule"), ("PATCH", o + "/finalize"),
+                                                                        ("PATCH", o + "/close"), ("PUT", f"/help_desk/issues/{r['id']}")])
+        crea, agenda, fin, _, ticket = [c for _, _, c in self.wispro.escritos]
+        self.assertEqual({k: crea["order"].get(k) for k in ("state", "kind", "ticketable_id", "ticketable_type", "description")},
+                         {"state": "pending", "kind": "technical", "ticketable_id": r["id"], "ticketable_type": "HelpDesk", "description": "Reclamo 4"})
+        self.assertEqual(agenda["order"]["employee_id"], U(502))
+        self.assertTrue(agenda["order"]["start_at"] < agenda["order"]["end_at"])
+        self.assertEqual((fin["order"], fin["feedback"]["creatable_id"]), ({"result": "success"}, U(502)))
+        for t in ("Se cambió <la> ONT", "Nino Técnico, desde la app (usuario ana)", f"/app/#reclamos/{r['id']}/{self.r}"):
+            self.assertIn(t, fin["feedback"]["body"])
+        self.assertEqual(ticket, {"state": "closed"})
+        self.assertEqual(self.wispro.consultas[-1], {"state": ["closed"]})  # la referencia lo pide en la dirección
         d = self.ok("GET", f"/api/tecnicos/agenda?red={self.r}")
         self.assertNotIn(4, [x["numero"] for x in d["reclamos"]])
         self.assertEqual(self.pedir("POST", "/api/tecnicos/terminar", datos)[0], 409)
+
+    def test_la_orden_del_reclamo_lleva_el_contrato(self):
+        r = self.reclamo_falso(1)
+        r["assignable_id"] = None
+        self.crea = "contesta mal"  # la hizo igual: no se crea otra
+        self.ok("POST", "/api/tecnicos/terminar", {"red": self.r, "reclamo": r["id"], "texto": "Listo", "tecnico": U(501)})
+        crea = self.wispro.escritos[0][2]
+        self.assertEqual((crea["order"]["orderable_id"], crea["order"]["orderable_type"]), (U(203), "Contract"))
+        self.assertEqual([x for m, x, _ in self.wispro.escritos if m == "POST"], ["/order/orders"])
+        self.assertEqual(self.wispro.escritos[-1][2], {"state": "closed", "assignable_id": U(501)})
+
+    def test_reclamo_que_ya_tuvo_su_orden(self):
+        r = self.reclamo_falso(4)
+        ORDENES.append(orden(80, state="closed", ticketable_id=r["id"], ticketable_type="HelpDesk"))
+        nota = ("POST", f"/order/orders/{U(680)}/feedbacks")
+        self.wispro.escrituras[nota] = lambda c: (200, {"status": 200, "data": {"id": U(1)}})
+        self.ok("POST", "/api/tecnicos/terminar", {"red": self.r, "reclamo": r["id"], "texto": "Listo"})
+        self.assertEqual([(m, x) for m, x, _ in self.wispro.escritos], [nota, ("PUT", f"/help_desk/issues/{r['id']}")])
+
+    def test_si_wispro_no_deja_crear_la_orden(self):
+        r = self.reclamo_falso(4)
+        self.crea = "rechaza"
+        d = self.ok("POST", "/api/tecnicos/terminar", {"red": self.r, "reclamo": r["id"], "texto": "Se cambió <la> ONT", "tecnico": U(502)})
+        self.assertIn("descripción", d["avisos"][0])  # no se pierde: va donde antes
+        c = self.wispro.escritos[-1][2]
+        self.assertEqual(c["state"], "closed")
+        self.assertTrue(c["description"].startswith("Sin internet\n\n"), c)  # lo que había sigue
+        self.assertIn("Se cambió <la> ONT", c["description"])
+        self.assertIn("Nino Técnico, desde la app (usuario ana)", c["description"])
 
     def test_nota_en_un_reclamo_con_html(self):
         r = self.reclamo_falso(1)

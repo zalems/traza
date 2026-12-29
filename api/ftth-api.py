@@ -5751,7 +5751,11 @@ class Integraciones:
         cuerpo = "\n\n".join(x for x in (texto, enlace and f"Imágenes: {enlace}", pie) if x)
         try:
             if r is not None:
-                self._escribir_reclamo(w, r, cuerpo, cerrar=resultado == "closed")
+                if resultado == "closed":
+                    en_orden, avisos = self._orden_de_reclamo(red_id, w, r, cuerpo, firma, pie)
+                    self._escribir_reclamo(w, r, None if en_orden else cuerpo, cerrar=True, tecnico=firma)
+                else:
+                    self._escribir_reclamo(w, r, cuerpo, cerrar=False)
             elif resultado is None:
                 feedback = {"body": cuerpo}
                 otro = next((k.get("id") for k in w.todo("/order/feedback_kinds")
@@ -5794,9 +5798,54 @@ class Integraciones:
         return [] if quedo == "closed" else ["La orden quedó finalizada, pero no se pudo comprobar que esté cerrada: miralo en Wispro."]
 
     @staticmethod
-    def _escribir_reclamo(w, r: dict, cuerpo: str, cerrar: bool):
-        """La API de Wispro no recibe comentarios de un reclamo: lo escrito se agrega al final de su
-        descripción, sin tocar lo que había. Después se comprueba que haya quedado."""
+    def _ordenes_de(w, ticket: str) -> list:
+        return [o for e in ("closed", "finalized", *ORDEN_ABIERTA) for o in w.todo("/order/orders", status_eq=e) if o.get("ticketable_id") == ticket and o.get("id")]
+
+    def _orden_de_reclamo(self, red_id: int, w, r: dict, cuerpo: str, firma, pie: str) -> tuple:
+        """Al cerrar un reclamo, lo escrito va en una orden suya: la API de Wispro no recibe comentarios de un ticket, y sí
+        notas de una orden. Usa la que ya tuvo o le crea una, y la cierra. (si quedó en una orden, avisos)."""
+        no_quedo = False, ["Wispro no dejó cargar la orden: lo escrito quedó en la descripción del reclamo."]
+        try:
+            suyas = self._ordenes_de(w, r["id"])
+            if suyas:
+                ultima = max(suyas, key=lambda o: o.get("sequential_id") or 0)
+                w._pedir(f"{w.url}/order/orders/{ultima['id']}/feedbacks", "POST", {"feedback": {"body": cuerpo}})
+                return True, []
+            dw = self.datos_wispro(red_id)[0]
+            c = dw.por_id.get(r.get("contract_id"))
+            if c is None:
+                de_el = [x for x in dw.contratos if r.get("client_id") and x.get("client_id") == r["client_id"]]
+                c = de_el[0] if len(de_el) == 1 else None
+            lugar = ubicacion(c.get("latitude"), c.get("longitude")) if c else None
+            ahora = datetime.now(timezone(timedelta(hours=-3))).replace(microsecond=0)
+            horas = {"start_at": ahora.isoformat(), "end_at": (ahora + timedelta(minutes=30)).isoformat()}
+            o = w.crear("/order/orders", "order", {
+                "order": {"state": "pending", "kind": "technical", "description": texto_plano(r.get("title"), 200) or "Reclamo",
+                          "ticketable_id": r["id"], "ticketable_type": "HelpDesk", **horas,
+                          **({"orderable_id": c["id"], "orderable_type": "Contract"} if c else {})},
+                **({"gps_point_attributes": {"latitude": lugar[1], "longitude": lugar[0], "street": c.get("address_street") or "", "number": c.get("address_number") or "",
+                                             "city": c.get("address_city") or ""}} if lugar else {})}, lambda: next(iter(self._ordenes_de(w, r["id"])), None))
+        except IntegracionError as err:
+            log.warning("reclamo %s: lo escrito no quedó en una orden: Wispro %s", r.get("public_id"), err)
+            return no_quedo
+        if firma:
+            try:
+                w._pedir(f"{w.url}/order/orders/{o['id']}/schedule", "PATCH", {"order": {**horas, "employee_id": firma}})
+            except IntegracionError as err:
+                log.warning("orden %s: sin asignar: Wispro %s", o["id"], err)
+        feedback = {"body": cuerpo, **({"creatable_id": firma, "creatable_type": "Employee"} if firma else {})}
+        try:
+            w._pedir(f"{w.url}/order/orders/{o['id']}/finalize", "PATCH", {"order": {"result": "success"}, "feedback": feedback})
+        except IntegracionError as err:
+            log.warning("orden %s: creada, sin poder cerrarla: Wispro %s", o["id"], err)
+            raise ApiError(HTTPStatus.BAD_GATEWAY, f"Se creó la orden {o.get('sequential_id') or ''} del reclamo, pero Wispro no la cerró. "
+                           "Actualizá: cerrala desde Órdenes y después cerrá el reclamo.") from None
+        return True, self._cerrar_orden(w, o["id"], {**feedback, "body": f"Orden cerrada. {pie}"})
+
+    @staticmethod
+    def _escribir_reclamo(w, r: dict, cuerpo, cerrar: bool, tecnico=None):
+        """Lo que no quedó en una orden se agrega al final de la descripción del reclamo, sin tocar lo que había
+        (cuerpo None: no hay nada para agregar). Después se comprueba que haya quedado."""
         antes = str(r.get("description") or "")
         cuando = datetime.now(timezone(timedelta(hours=-3))).strftime("%d/%m/%Y %H:%M")
         agregado = f"[{cuando}] {cuerpo}"
@@ -5804,13 +5853,14 @@ class Integraciones:
             descripcion = antes + "<p>" + html.escape(agregado, quote=False).replace("\n", "<br>") + "</p>"
         else:
             descripcion = f"{antes}\n\n{agregado}".strip()
-        campos = {"description": descripcion, **({"state": "closed"} if cerrar else {})}
+        campos = {**({"description": descripcion} if cuerpo else {}), **({"state": "closed"} if cerrar else {}),
+                  **({"assignable_id": tecnico} if tecnico and not r.get("assignable_id") else {})}
         # La referencia pone el estado en la dirección y los demás campos sueltos: va en los dos lados.
         w._pedir(f"{w.url}/help_desk/issues/{r['id']}{'?state=closed' if cerrar else ''}", "PUT", campos)
         quedo = next((x for x in w.todo("/help_desk/issues") if x.get("id") == r["id"]), {})
         if cerrar and quedo and reclamo_abierto(quedo):
             raise ApiError(HTTPStatus.BAD_GATEWAY, "Wispro contestó que sí, pero el reclamo sigue abierto. Cerralo desde Wispro.")
-        if quedo and cuando not in texto_plano(quedo.get("description"), 100_000):
+        if cuerpo and quedo and cuando not in texto_plano(quedo.get("description"), 100_000):
             raise ApiError(HTTPStatus.BAD_GATEWAY, ("El reclamo se cerró, pero" if cerrar else "Wispro contestó que sí, pero")
                            + " no guardó lo escrito. Cargalo desde Wispro.")
 
