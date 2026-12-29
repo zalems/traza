@@ -98,7 +98,9 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   POST   /api/tecnicos/alta/nap        {red, contrato, nap}: la caja NAP del contrato en Wispro
   GET    /api/tecnicos/contrato?red=ID&orden=UUID[&refrescar=1]   lo que se sabe del interesado de una orden de instalación:
                                          {contrato (si ya tiene), impide, datos, planes}
-  POST   /api/tecnicos/contrato        {red, orden, nombre, documento, telefono, calle, numero, ciudad, plan, cliente?}:
+                                         con nueva=1 en lugar de la orden: lo que pide un alta desde cero, sin interesado
+  POST   /api/tecnicos/contrato        {red, orden, nombre, documento, telefono, correo?, persona?, iva?, calle, numero, ciudad, plan, cliente?}
+                                         o {red, nueva: true, …, latitud, longitud}:
                                          crea el cliente y el contrato en Wispro (201 {contrato, avisos}); si se parece a
                                          clientes que ya están, 200 {parecidos} y se repite con cliente = su id o «nuevo»
   GET    /api/tecnicos/wifi?red=ID&contrato=N   el WiFi de su ONT según el ACS, sin las claves: {estado (listo|no_esta|
@@ -3152,6 +3154,30 @@ class FichasTecnicos:
         return None
 
 
+def contrato_de_prospecto(p: dict, interesado: dict, dw, anotado=None):
+    """(el contrato de un interesado o None, si Wispro los tiene vinculados). La mesa de ventas no se entera de un
+    contrato hecho aparte: sin el vínculo, es el que cargó la app o el único hecho después a nombre de la misma persona."""
+    if dw is None:
+        return None, False
+    if p.get("contract_id") in dw.por_id:
+        return dw.por_id[p["contract_id"]], True
+    if anotado in dw.por_id:
+        return dw.por_id[anotado], False
+    desde, documento = momento(p.get("created_at")), solo_digitos(interesado.get("national_identification_number"))
+    nombre = palabras_de(interesado.get("name"))
+    if desde is None or not (len(documento) >= 7 or len(nombre) >= 2):
+        return None, False
+    suyos = {i for i, cli in dw.clientes.items() if (len(documento) >= 7 and solo_digitos(cli.get("national_identification_number")) == documento)
+             or (len(nombre) >= 2 and palabras_de(cli.get("name")) == nombre)}
+    hechos = [c for c in dw.contratos if c.get("client_id") in suyos and (momento(c.get("created_at")) or 0) >= desde]
+    return (hechos[0] if len(hechos) == 1 else None), False
+
+
+def palabras_de(nombre) -> list:
+    """Las palabras de un nombre en cualquier orden: «Suárez, Carla» y «Carla Suarez» son lo mismo."""
+    return sorted(re.findall(r"[a-z0-9]+", normalizado(nombre or "")))
+
+
 def ficha_prospecto(p: dict, interesado: dict) -> dict:
     """La ficha de quien todavía no tiene contrato: la orden de un alta apunta al prospecto."""
     g = p.get("gps_point") if isinstance(p.get("gps_point"), dict) else {}
@@ -3162,7 +3188,16 @@ def ficha_prospecto(p: dict, interesado: dict) -> dict:
             "sn": None, "ont": None}
 
 
-def agenda_json(da: DatosAgenda, fichas: FichasTecnicos) -> dict:
+def agenda_json(da: DatosAgenda, fichas: FichasTecnicos, anotados: dict) -> dict:
+    """anotados: {prospecto: el contrato que le cargó la app}."""
+    def cliente(o, r, p):
+        ficha = fichas.buscar(o.get("orderable_id"), o.get("ticketable_id"), r.get("contract_id"), r.get("client_id"))
+        if ficha is not None or not p:
+            return ficha
+        interesado = da.interesados.get(p.get("lead_id")) or {}
+        c, vinculado = contrato_de_prospecto(p, interesado, fichas.dw, anotados.get(p["id"]))
+        return {**fichas.contrato(c), "vinculado": vinculado} if c else ficha_prospecto(p, interesado)
+
     nombres = {e["id"]: texto_corto(e.get("name"), 80) or "Sin nombre" for e in da.empleados}
     por_id = {r.get("id"): r for r in da.reclamos}
     ordenes = []
@@ -3175,8 +3210,7 @@ def agenda_json(da: DatosAgenda, fichas: FichasTecnicos) -> dict:
             "tecnico_id": o.get("employee_id"), "tecnico": nombres.get(o.get("employee_id")),
             "creado": texto_corto(o.get("created_at"), 40),
             "descripcion": texto_plano(o.get("description")), "reclamo": r.get("public_id"),
-            "cliente": fichas.buscar(o.get("orderable_id"), o.get("ticketable_id"), r.get("contract_id"), r.get("client_id"),
-                                     p and p.get("contract_id")) or (ficha_prospecto(p, da.interesados.get(p.get("lead_id")) or {}) if p else None)})
+            "cliente": cliente(o, r, p)})
     ordenes.sort(key=lambda o: (momento(o["inicio"]) is None, momento(o["inicio"]) or 0, str(o["numero"])))
     reclamos = [{
         "id": r.get("id"), "numero": r.get("public_id"), "titulo": texto_plano(r.get("title"), 200),
@@ -3275,6 +3309,11 @@ CONTRATO_COMO_LOS_OTROS = ("server_configuration_id", "mikrotik_interface_id", "
 CONTRATO_MUESTRA = 20  # cuántas altas se miran
 PLAN_EN_USO = 5  # contratos que tiene que tener un plan para ofrecerse
 CONTRATO_PIDE = (("nombre", "el nombre", 120), ("calle", "la calle", 120), ("numero", "el número de la casa", 20), ("ciudad", "la ciudad", 80))
+
+
+# Los datos de facturación de un cliente: las opciones son las que ya usan los clientes de Wispro.
+CONTRATO_FACTURA = (("persona", "kind_person", "el tipo de persona"), ("iva", "vat_condition", "la condición de IVA"))
+CONTRATO_LEJOS = 60_000  # m: más lejos que esto de las otras altas, la ubicación está mal
 
 
 def modelo_contrato(contratos: list) -> dict:
@@ -5633,7 +5672,7 @@ class Integraciones:
                                   + (f"; se muestra lo leído {hace_texto(da.cuando)}." if da is not None else "."))
         if da is not None:
             out["errores"].extend(da.avisos)
-            out.update(agenda_json(da, FichasTecnicos(dw, dp)))
+            out.update(agenda_json(da, FichasTecnicos(dw, dp), self._contratos_anotados(red_id)))
         return out
 
     # --- lo que la app escribe: notas y cierre de una orden
@@ -5701,6 +5740,8 @@ class Integraciones:
         nombres = {e["id"]: texto_corto(e.get("name"), 80) or "Sin nombre" for e in da.empleados}
         asignado = o.get("employee_id") if o else r.get("assignable_id")
         firma = next((i for i in (tecnico, asignado) if isinstance(i, str) and i in nombres), None)
+        if o is not None and resultado == "success":
+            self._vincular_orden(red_id, w, da, o)
         pie = f"{nombres[firma]}, desde la app (usuario {usuario})" if firma else f"Desde la app (usuario {usuario})"
         cuerpo = "\n\n".join(x for x in (texto, enlace and f"Imágenes: {enlace}", pie) if x)
         try:
@@ -5758,6 +5799,37 @@ class Integraciones:
             return d if isinstance(d, dict) else {}
         except (OSError, ValueError):
             return {}
+
+    def _contratos_anotados(self, red_id: int) -> dict:
+        antes = f"{red_id}/prospecto/"
+        return {k[len(antes):]: v.get("contrato") for k, v in self._registro_altas().items() if k.startswith(antes) and isinstance(v, dict)}
+
+    @staticmethod
+    def _vincular(w, prospecto: str, cid: str) -> bool:
+        """Le dice a la Mesa de ventas cuál es el contrato del interesado. Se relee: puede contestar que sí y no guardarlo."""
+        try:
+            w._pedir(f"{w.url}/sale_desk/prospects/{prospecto}", "PATCH", {"prospect": {"contract_id": cid}})
+            quedo = w.get(f"/sale_desk/prospects/{prospecto}").get("data")
+        except IntegracionError as err:
+            log.warning("el interesado %s no se pudo vincular con su contrato: Wispro %s", prospecto, err)
+            return False
+        if not isinstance(quedo, dict) or quedo.get("contract_id") != cid:
+            log.warning("el interesado %s no se pudo vincular con su contrato: Wispro no lo guardó", prospecto)
+            return False
+        return True
+
+    def _vincular_orden(self, red_id: int, w, da, o: dict):
+        """Antes de cerrar una instalación: si su interesado no tiene el contrato, se le pone."""
+        p = da.prospectos.get(o.get("orderable_id"))
+        if p is None or o.get("kind") != "installation":
+            return
+        try:
+            c, vinculado = contrato_de_prospecto(p, da.interesados.get(p.get("lead_id")) or {}, self.datos_wispro(red_id)[0],
+                                                 self._contratos_anotados(red_id).get(p["id"]))
+        except IntegracionError:
+            return
+        if c is not None and not vinculado:
+            self._vincular(w, p["id"], c["id"])
 
     def _anotar_alta(self, red_id: int, cid: str, **campos):
         with self._candado:
@@ -6030,13 +6102,11 @@ class Integraciones:
         if o is None or p is None or o.get("kind") != "installation":
             raise ApiError(HTTPStatus.CONFLICT, "Esa orden no es una instalación pendiente de un interesado.")
         dw = self._traer_wispro(w) if fresco else self.datos_wispro(red_id)[0]
-        anotado = self._registro_altas().get(f"{red_id}/prospecto/{p['id']}") or {}
-        for cid in (p.get("contract_id"), anotado.get("contrato")):
-            if cid and cid not in dw.por_id and not fresco:
-                dw = self.datos_wispro(red_id, True)[0]
-            if cid in dw.por_id:
-                return w, dw, p, da.interesados.get(p.get("lead_id")) or {}, dw.por_id[cid]
-        return w, dw, p, da.interesados.get(p.get("lead_id")) or {}, None
+        anotado = self._contratos_anotados(red_id).get(p["id"])
+        if not fresco and any(cid and cid not in dw.por_id for cid in (p.get("contract_id"), anotado)):
+            dw = self.datos_wispro(red_id, True)[0]
+        lead = da.interesados.get(p.get("lead_id")) or {}
+        return w, dw, p, lead, contrato_de_prospecto(p, lead, dw, anotado)[0]
 
     @staticmethod
     def _impide_contrato(p: dict):
@@ -6055,18 +6125,44 @@ class Integraciones:
         return sorted(({"id": x["id"], "nombre": texto_corto(x.get("name"), 80) or "Sin nombre"} for x in w.todo("/plans")
                        if x.get("id") and (usos[x["id"]] >= PLAN_EN_USO or x["id"] == pedido)), key=lambda x: x["nombre"])
 
-    def contrato_tecnicos(self, red_id: int, orden: str, refrescar: bool) -> dict:
+    @staticmethod
+    def _facturacion(dw) -> tuple:
+        """({persona: opciones, iva: opciones}, lo que tienen las últimas altas)."""
+        opciones, comunes = {}, {}
+        ultimas = [dw.clientes.get(c.get("client_id")) or {} for c in sorted(
+            (c for c in dw.contratos if isinstance(c.get("public_id"), int)), key=lambda c: -c["public_id"])[:CONTRATO_MUESTRA]]
+        for campo, de_wispro, _ in CONTRATO_FACTURA:
+            usa = lambda clientes: [v for v, _ in Counter(x[de_wispro] for x in clientes if isinstance(x.get(de_wispro), str) and x[de_wispro]).most_common()]
+            opciones[campo] = usa(dw.clientes.values())
+            comunes[campo] = next(iter(usa(ultimas)), None)
+        return opciones, comunes
+
+    def _alta_nueva(self, red_id: int) -> dict:
+        w = self.wispro(red_id)
+        if w is None:
+            raise ApiError(HTTPStatus.CONFLICT, "Esta red no está conectada con Wispro.")
+        dw = self.datos_wispro(red_id)[0]
+        opciones, comunes = self._facturacion(dw)
+        return {"contrato": None, "impide": None, "planes": self._planes_contrato(w, dw, {}), "opciones": opciones,
+                "datos": {**dict.fromkeys(("nombre", "documento", "telefono", "correo", "calle", "numero"), ""),
+                          "ciudad": modelo_contrato(dw.contratos)["address_city"] or "", "plan": None, **comunes}}
+
+    def contrato_tecnicos(self, red_id: int, orden, refrescar: bool) -> dict:
+        """orden None: un alta desde cero."""
         if refrescar:
             self.olvidar(("tecnicos", red_id))
+        if orden is None:
+            return self._alta_nueva(red_id)
         w, dw, p, lead, c = self._interesado(red_id, orden, False)
         if c is not None:
             return {"contrato": c.get("public_id"), "impide": None, "datos": None, "planes": []}
         g = p.get("gps_point") if isinstance(p.get("gps_point"), dict) else {}
         planes = self._planes_contrato(w, dw, p)
         pedido = next((s.get("serviceable_id") for s in p.get("services") or [] if isinstance(s, dict)), None)
-        return {"contrato": None, "impide": self._impide_contrato(p), "planes": planes,
+        opciones, comunes = self._facturacion(dw)
+        return {"contrato": None, "impide": self._impide_contrato(p), "planes": planes, "opciones": opciones,
                 "datos": {"nombre": texto_corto(lead.get("name"), 120) or "", "documento": solo_digitos(lead.get("national_identification_number")),
-                          "telefono": telefono_de(lead) or "", "calle": texto_corto(g.get("street"), 120) or "", "numero": texto_corto(g.get("number"), 20) or "",
+                          "telefono": telefono_de(lead) or "", "correo": texto_corto(lead.get("email"), 120) or "", **comunes, "calle": texto_corto(g.get("street"), 120) or "", "numero": texto_corto(g.get("number"), 20) or "",
                           "ciudad": texto_corto(g.get("city"), 80) or modelo_contrato(dw.contratos)["address_city"] or "",
                           "plan": pedido if any(x["id"] == pedido for x in planes) else None}}
 
@@ -6084,8 +6180,9 @@ class Integraciones:
                             "contratos": sorted(c["public_id"] for c in dw.contratos if c.get("client_id") == i and isinstance(c.get("public_id"), int))})
         return sorted(out, key=lambda x: ("documento", "nombre", "teléfono").index(x["por"]))[:6]
 
-    def cargar_contrato(self, red_id: int, orden: str, data: dict, usuario: str) -> dict:
-        """{contrato, avisos}, o {parecidos} si primero hay que decidir quién es. Se puede repetir: retoma lo que faltó."""
+    def cargar_contrato(self, red_id: int, orden, data: dict, usuario: str) -> dict:
+        """{contrato, avisos}, o {parecidos} si primero hay que decidir quién es. Se puede repetir: retoma lo que faltó.
+        orden None: un alta desde cero, sin interesado; la ubicación viene en los datos."""
         d = {}
         for campo, dice, largo in CONTRATO_PIDE:
             d[campo] = data[campo].strip() if isinstance(data.get(campo), str) else ""
@@ -6097,11 +6194,29 @@ class Integraciones:
         telefono = data["telefono"].strip() if isinstance(data.get("telefono"), str) else ""
         if not re.fullmatch(r"[\d\s()+.-]{8,30}", telefono) or not 8 <= len(solo_digitos(telefono)) <= 15:
             raise ApiError(HTTPStatus.BAD_REQUEST, "El teléfono va con el código de área.")
+        correo = data["correo"].strip() if isinstance(data.get("correo"), str) else ""
+        if correo and not re.fullmatch(r"[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}", correo[:121]):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Revisá el correo.")
+        factura = {"email": correo} if correo else {}
+        for campo, de_wispro, dice in CONTRATO_FACTURA:
+            if data.get(campo) in (None, ""):
+                continue
+            if data[campo] not in self._facturacion(self.datos_wispro(red_id)[0])[0][campo]:
+                raise ApiError(HTTPStatus.BAD_REQUEST, f"Elegí {dice}.")
+            factura[de_wispro] = data[campo]
+        lugar = None
+        if orden is None:
+            lugar = ubicacion(data.get("latitud"), data.get("longitud"))
+            if not lugar:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Falta la ubicación del domicilio.")
+            otras = [u for c in self.datos_wispro(red_id)[0].contratos for u in [ubicacion(c.get("latitude"), c.get("longitude"))] if u]
+            if otras and min(haversine_m(lugar, u) for u in otras) > CONTRATO_LEJOS:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Esa ubicación queda lejos de la red: marcala de nuevo.")
         with self._candado:
             turno = self._altas_red.setdefault((red_id, "contratos"), threading.Lock())
         with turno:  # de a uno: dos altas a la vez no se llevan la misma IP
             try:
-                return self._cargar_contrato(red_id, orden, d, documento, telefono, data.get("plan"), data.get("cliente"), usuario)
+                return self._cargar_contrato(red_id, orden, d, documento, telefono, factura, lugar, data.get("plan"), data.get("cliente"), usuario)
             except OSError:
                 raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "No se pudo anotar el alta en el servidor.") from None
             except IntegracionError as err:
@@ -6110,15 +6225,28 @@ class Integraciones:
                 self.olvidar(("wispro", red_id))
                 self.olvidar(("tecnicos", red_id))
 
-    def _cargar_contrato(self, red_id, orden, d, documento, telefono, plan, elegido, usuario) -> dict:
-        w, dw, p, _, c = self._interesado(red_id, orden, True)
-        if c is not None:
-            return {"contrato": c.get("public_id"), "avisos": []}
-        if self._impide_contrato(p):
-            raise ApiError(HTTPStatus.CONFLICT, self._impide_contrato(p))
+    def _cargar_contrato(self, red_id, orden, d, documento, telefono, factura, lugar, plan, elegido, usuario) -> dict:
+        if orden is None:
+            w, p = self.wispro(red_id), {}
+            if w is None:
+                raise ApiError(HTTPStatus.CONFLICT, "Esta red no está conectada con Wispro.")
+            dw = self._traer_wispro(w)
+            # Para retomarla si algo falla: por el documento, que no queda escrito.
+            clave = "nueva/" + hashlib.sha256(f"{red_id}/{documento}".encode()).hexdigest()[:24]
+            hecho = dw.por_id.get((self._registro_altas().get(f"{red_id}/{clave}") or {}).get("contrato"))
+            if hecho is not None and not hecho.get("ont_id"):
+                return {"contrato": hecho.get("public_id"), "avisos": []}
+            if hecho is not None:  # ya se instaló: esto es otra alta de la misma persona
+                self._anotar_alta(red_id, clave, cliente=None, contrato=None)
+        else:
+            w, dw, p, _, c = self._interesado(red_id, orden, True)
+            if c is not None:
+                return {"contrato": c.get("public_id"), "avisos": []}
+            if self._impide_contrato(p):
+                raise ApiError(HTTPStatus.CONFLICT, self._impide_contrato(p))
+            clave = f"prospecto/{p['id']}"
         if plan not in {x["id"] for x in self._planes_contrato(w, dw, p)}:
             raise ApiError(HTTPStatus.BAD_REQUEST, "Elegí el plan.")
-        clave = f"prospecto/{p['id']}"
         cliente = (self._registro_altas().get(f"{red_id}/{clave}") or {}).get("cliente")
         if cliente not in dw.clientes:
             parecidos = self._parecidos(dw, documento, telefono, d["nombre"])
@@ -6141,14 +6269,16 @@ class Integraciones:
         libres = [i for i in ips if isinstance(i, str) and i.startswith(desde) and i not in usadas] if isinstance(ips, list) else []
         if not libres:
             raise ApiError(HTTPStatus.CONFLICT, f"Wispro no dio ninguna IP libre en {desde}0/24: avisá a la oficina.")
-        g = p["gps_point"]
-        punto = {"latitude": str(g["latitude"]), "longitude": str(g["longitude"])}
+        g = p.get("gps_point") or {}
+        punto = {"latitude": str(lugar[1]), "longitude": str(lugar[0])} if lugar else {"latitude": str(g["latitude"]), "longitude": str(g["longitude"])}
+        avisos = []
         if cliente is None:
-            nuevo = {"name": d["nombre"], "national_identification_number": documento, "phone_mobile": telefono, "street": d["calle"], "number": d["numero"],
+            nuevo = {"name": d["nombre"], "national_identification_number": documento, "phone_mobile": telefono, **factura, "street": d["calle"], "number": d["numero"],
                      "city": d["ciudad"], **({"state": modelo["address_state"]} if modelo["address_state"] else {}), **punto}
             cliente = w.crear("/clients", "client", nuevo, lambda: next((x for x in w.todo("/clients") if x.get("id") not in dw.clientes
                                                                and normalizado(x.get("name") or "") == normalizado(d["nombre"])), None))["id"]
             self._anotar_alta(red_id, clave, cliente=cliente, usuario=usuario, inicio=int(time.time()))
+            avisos += self._completar_cliente(w, cliente, factura)
         campos = {**{k: modelo[k] for k in CONTRATO_COMO_LOS_OTROS if modelo[k] is not None}, "client_id": cliente, "plan_id": plan, "state": "enabled",
                   "address_street": d["calle"], "address_number": d["numero"], "address_city": d["ciudad"],
                   **{k: modelo[k] for k in ("address_state", "address_country") if modelo[k]}, **punto}
@@ -6160,9 +6290,9 @@ class Integraciones:
             except IntegracionError as err:  # otro se la llevó en el medio: la siguiente
                 if n == len(libres[:3]) - 1 or not re.search(r"\bip\b", str(err), re.I):
                     raise
-        cid, avisos = c["id"], []
+        cid = c["id"]
         self._anotar_alta(red_id, clave, cliente=cliente, contrato=cid, usuario=usuario, inicio=int(time.time()))
-        log.info("contrato de la orden %s de la red %s cargado por %s", orden, red_id, usuario)
+        log.info("contrato %s de la red %s cargado por %s (%s)", c.get("public_id"), red_id, usuario, f"orden {orden}" if orden else "alta desde cero")
 
         def no_quedo(c):  # (la ubicación vuelve con otra cantidad de decimales)
             return {k: v for k, v in campos.items() if k not in punto and str(c.get(k)) != str(v)}
@@ -6176,11 +6306,29 @@ class Integraciones:
                 avisos.append(f"Wispro no guardó algunos datos del contrato ({', '.join(no_quedo(c))}): revisalo ahí.")
         except IntegracionError as err:
             avisos.append(f"El contrato quedó cargado, pero no se pudo comprobar: Wispro {err}.")
-        try:
-            w._pedir(f"{w.url}/sale_desk/prospects/{p['id']}", "PATCH", {"prospect": {"contract_id": cid}})
-        except IntegracionError:
+        if orden is not None and not self._vincular(w, p["id"], cid):
             avisos.append("El contrato quedó cargado, pero Wispro no lo vinculó con el interesado: en la Mesa de ventas va a seguir pendiente.")
         return {"contrato": c.get("public_id"), "avisos": avisos}
+
+    @staticmethod
+    def _completar_cliente(w, cliente: str, factura: dict) -> list:
+        """Los datos de facturación que Wispro no haya tomado al crear el cliente. Devuelve los avisos."""
+        def no_quedo():
+            c = w.get(f"/clients/{cliente}").get("data")
+            return {k: v for k, v in factura.items() if not isinstance(c, dict) or c.get(k) != v}
+
+        if not factura:
+            return []
+        faltan = dict(factura)
+        try:
+            faltan = no_quedo()
+            if faltan:
+                w._pedir(f"{w.url}/clients/{cliente}", "PUT", faltan)
+                faltan = no_quedo()
+        except IntegracionError as err:
+            log.warning("la facturación del cliente %s no se pudo completar: Wispro %s", cliente, err)
+        nombres = {"email": "el correo", **{k: dice for _, k, dice in CONTRATO_FACTURA}}
+        return [f"El cliente quedó cargado, pero falta revisar en Wispro {' y '.join(nombres[k] for k in faltan)}."] if faltan else []
 
     # --- el WiFi
     def _ruta_acs(self) -> str:
@@ -8479,7 +8627,9 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(HTTPStatus.FORBIDDEN, "Las altas desde la app están en prueba: por ahora las hace quien administra.")
         if path == "/api/tecnicos/contrato":
             orden = data.get("orden") if method == "POST" else q("orden")
-            if not isinstance(orden, str) or not UUID.fullmatch(orden):
+            if data.get("nueva") is True or (method == "GET" and q("nueva") == "1"):
+                orden = None
+            elif not isinstance(orden, str) or not UUID.fullmatch(orden):
                 raise ApiError(HTTPStatus.BAD_REQUEST, "Orden inválida.")
             if method == "GET":
                 return HTTPStatus.OK, integ.contrato_tecnicos(red_id, orden, q("refrescar") == "1")

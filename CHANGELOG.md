@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.31.0 · 29/12/2026
+
+Altas desde cero, y las ya hechas dejan de figurar «sin contrato». Cambian la API y la app. El APK, la base y
+nginx no cambian. Sigue siendo **solo para quien administra**.
+
+- **Botón «Nueva alta»**, arriba de las órdenes: carga el cliente con sus datos de facturación (documento, correo,
+  tipo de persona, condición de IVA), crea el contrato y sigue con la ONT y el WiFi. No pasa por lead ni prospecto.
+  Las opciones de facturación son las que ya usan los clientes de Wispro. La ubicación sale del teléfono o se
+  busca por la dirección (Nominatim, el mismo buscador del mapa: recibe solo la dirección).
+- Si algo falla a mitad se repite y sigue desde donde quedó, sin cargar dos veces al cliente ni al contrato.
+- **Una orden de alta reconoce su contrato aunque Wispro no lo tenga vinculado:** el que cargó la app, o el único
+  hecho después del interesado a nombre de la misma persona (mismo documento o mismo nombre completo).
+- **Al cerrar la orden como resuelta, la app vincula el contrato con el interesado.** Después de vincular relee
+  Wispro, y si no lo guardó lo dice (antes alcanzaba con que contestara que sí).
+- Falta ver en el Wispro real si con el vínculo el interesado sale solo de la Mesa de ventas.
+
 ## 0.30.0 · 29/12/2026
 
 El alta ya no espera a que Wispro traiga la MAC, y resuelve las ONT reutilizadas. Cambian la API y la app.

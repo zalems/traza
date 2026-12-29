@@ -122,11 +122,13 @@ function tarjetaAlta(a) {
     verTodo());
 }
 
-// Arriba de las órdenes: las altas que falta dar, para quien las puede dar.
+// Arriba de las órdenes: dar un alta nueva y las que falta terminar, para quien las puede dar.
+const nuevaAlta = () => el('div', { class: 'acciones' }, el('a', { class: 'primario', href: '#cargar/nueva' }, 'Nueva alta'));
 function altasPendientes() {
-  const n = estado.altas?.habilitado ? estado.altas.altas.length : 0;
-  return n ? el('article', {}, el('h3', {}, el('a', { class: 'abrir', href: '#altas' }, `Altas pendientes (${n})`)),
-    el('p', { class: 'ver', 'aria-hidden': 'true' }, 'Ver las altas')) : null;
+  if (!estado.altas?.habilitado) return null;
+  const n = estado.altas.altas.length;
+  return el('article', {}, el('h3', {}, 'Altas'), el('div', { class: 'acciones' }, el('a', { class: 'primario', href: '#cargar/nueva' }, 'Nueva alta'),
+    n > 0 && el('a', { href: '#altas' }, `Altas pendientes (${n})`)));
 }
 // De la orden al alta: si ya está dada se puede volver igual (la caja NAP, el WiFi).
 function alAlta({ id, tipo, cliente: c }) {
@@ -207,7 +209,8 @@ function detalle() {
     const o = ordenes.find((x) => String(x.id) === id);
     if (!o) return [vacio('Esta orden ya no está entre las pendientes.')];
     const r = o.reclamo && reclamos.find((x) => x.numero === o.reclamo);
-    return [fichaCliente(o.cliente), alAlta(o), texto(o.descripcion),
+    return [fichaCliente(o.cliente), o.cliente?.vinculado === false && el('p', { class: 'gris' },
+      `Wispro no tiene vinculado el contrato #${o.cliente.contrato} con esta orden: la app lo vincula al cerrarla como resuelta.`), alAlta(o), texto(o.descripcion),
       ficha('Orden', datosOrden(o), r ? enlace('reclamos', r.id, `Ver el reclamo ${r.numero}`) : o.reclamo && el('p', { class: 'gris' }, `Del reclamo ${o.reclamo}`))];
   }
   const r = reclamos.find((x) => String(x.id) === id);
@@ -219,7 +222,7 @@ function detalle() {
 function tituloDetalle() {
   const { seccion, id, agenda } = estado;
   if (seccion === 'altas') return `Alta #${id}`;
-  if (seccion === 'cargar') return TITULOS.cargar;
+  if (seccion === 'cargar') return id === 'nueva' ? 'Nueva alta' : TITULOS.cargar;
   if (seccion === 'clientes') return `Cliente #${id}`;
   if (seccion === 'caidas') return 'Caída';
   const x = agenda?.[seccion].find((y) => String(y.id) === id);
@@ -244,9 +247,9 @@ function cuerpo() {
   if (estado.seccion === 'altas') {
     if (!estado.altas) return estado.fallas.altas ? [] : [vacio('Leyendo Wispro…')];
     if (!estado.altas.habilitado) return [vacio('Las altas desde la app están en prueba: por ahora las da quien administra.')];
-    return estado.altas.altas.length ? estado.altas.altas.map(tarjetaAlta) : [vacio('No hay altas pendientes.')];
+    return [nuevaAlta(), ...(estado.altas.altas.length ? estado.altas.altas.map(tarjetaAlta) : [vacio('No hay altas pendientes.')])];
   }
-  if (estado.seccion === 'cargar') return [vacio('Se carga desde la orden de instalación.')];
+  if (estado.seccion === 'cargar') return [vacio('Se carga desde la orden de instalación o con «Nueva alta».')];
   if (!a) return estado.fallas.agenda ? [] : [vacio('Leyendo Wispro…')];
   if (!a.configurada.wispro) return [vacio('Esta red no está conectada con Wispro.')];
   const mios = deTecnico(a[estado.seccion], estado.quien);
@@ -288,7 +291,7 @@ const mostrarAlta = armarAlta({ pedir: leer, el, fichaCliente, alCambiar: () => 
   alVer: (contrato, paso) => { estado.conOnt = paso === 'listo' ? contrato : null; estado.conWifi = paso === 'datos' ? null : contrato; mostrarWifi(loDelWifi()); dibujarCierre(); } });
 const mostrarWifi = armarWifi({ pedir: leer, el });
 const mostrarContrato = armarContrato({ pedir: leer, el, alCargar: () => cargar(true) });
-const loDelContrato = () => (estado.seccion === 'cargar' && estado.id !== null && estado.red !== null ? { red: estado.red, orden: estado.id } : null);
+const loDelContrato = () => (estado.seccion === 'cargar' && estado.id !== null && estado.red !== null ? { red: estado.red, orden: estado.id === 'nueva' ? null : estado.id } : null);
 const loDelAlta = () => (estado.seccion === 'altas' && /^\d{1,9}$/.test(estado.id ?? '') && estado.red !== null ? { red: estado.red, contrato: Number(estado.id) } : null);
 // El WiFi se pide durante el alta y se cambia desde la ficha de un cliente, para quien da las altas.
 const loDelWifi = () => {
