@@ -244,6 +244,8 @@ class OltFalsa:
             poner(f"{XPON}.46.1.20.{indice}", entero(o["distancia"] if o["en_linea"] else -1))
             poner(f"{XPON}.46.1.23.{indice}", texto(self._fecha(o["cayo"])))
             poner(f"{XPON}.46.1.24.{indice}", entero(o["causa"]))
+            for ip_index, mac in (o.get("macs") or {}).items():
+                poner(f"{XPON}.49.1.4.{indice}.{ip_index}", texto(bytes.fromhex(mac.replace(":", ""))))
             poner(f"{XPON}.51.1.4.{indice}", entero(o["rx"] if o["en_linea"] else SIN_DATO))
         return sorted(filas.items())
 

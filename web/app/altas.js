@@ -65,9 +65,16 @@ export function armarAlta({ pedir, el, fichaCliente, alCambiar, alVer }) {
           elegida && boton('Dar el alta', { id: 'seguir', class: 'primario' }, () => seguir({ serie: elegida.serie, interfaz: elegida.interfaz })))].filter(Boolean);
     }
     if (alta.paso === 'mac') {
-      const campo = el('input', { id: 'mac', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'Vacía: la trae Wispro' });
+      const campo = el('input', { id: 'mac', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'Vacía: se lee sola' });
       campo.value = mac;
       campo.addEventListener('input', () => { mac = campo.value; });
+      const otro = alta.mac_en;
+      if (otro?.se_puede) {
+        return [el('p', {}, `Esta ONT ya se usó: su MAC quedó en el contrato #${otro.contrato}, de ${otro.nombre || 'un cliente sin nombre'} (${otro.estado}). Para usarla acá hay que sacarla de ahí.`),
+          otro.estado === 'activo' && el('p', { class: 'aviso' }, 'Ese contrato está activo: antes de seguir, fijate que ese cliente ya no use esta ONT.'),
+          el('div', { class: 'acciones' }, boton(`Sacarla del #${otro.contrato} y seguir`, { id: 'sacar-mac', class: 'primario' }, () => seguir({ sacar_de: otro.contrato, ...(mac.trim() && { mac: mac.trim() }) })),
+            boton('Probar de nuevo', {}, () => seguir({})))].filter(Boolean);
+      }
       return [el('label', { for: 'mac', class: 'rotulo' }, 'MAC de la WAN, solo si hace falta cargarla a mano'), campo,
         el('div', { class: 'acciones' }, boton('Seguir', { id: 'seguir', class: 'primario' }, () => {
           if (mac.trim() && mac.replace(/[\s:.-]/g, '').length !== 12) {

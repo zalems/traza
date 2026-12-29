@@ -14,6 +14,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_integraciones as base  # noqa: E402
+from olt_falsa import OltFalsa  # noqa: E402
 import test_tecnicos as tecnicos  # noqa: E402
 
 U, TOKEN, api = base.U, base.TOKEN, base.api
@@ -171,13 +172,103 @@ class AltasTest(tecnicos.TecnicosTest):
         d = self.hasta_que_pare()
         self.assertEqual((d["paso"], d["mac"]), ("listo", MAC))
 
-    def test_mac_de_otro_contrato(self):
+    # --- la MAC que da la OLT
+    def con_olt(self, serie=SERIE, mac=MAC):
+        """La OLT de la red, cargada en traza, con esa ONT en 0/15/11:5."""
+        olt = OltFalsa(api, placas={15: "H901GPHF"}, puertos_con_onts=0)
+        self.addCleanup(olt.cerrar)
+        self.indice = f"{olt.pon[11][0]}.5"
+        olt.onts[self.indice] = {"sn": bytes.fromhex(serie), "descripcion": "", "en_linea": True, "causa": -1, "cayo": None,
+                                 "distancia": 500, "rx": -2100, "macs": {0: mac, 1: "48:27:C5:FF:FF:FE"} if mac else {}}
+        integ = api.Handler.integraciones
+        with open(self.config, encoding="utf-8") as fh:
+            antes = fh.read()
+        d = api.json.loads(antes)
+        self.addCleanup(api.guardar_config, self.config, api.json.loads(antes))
+        d["redes"][str(self.r)]["olts"] = [{"id": "9f3a1c0b", "nombre": "OLT", "host": "127.0.0.1", "leer": True,
+                                            "snmp": {"puerto": olt.puerto, "community": olt.community}}]
+        api.guardar_config(self.config, d)
+        self.assertEqual(len(integ.equipos(self.r)), 1)
         self.lab.trae_mac = False
-        self.lab.contratos[958].update(mac_address=MAC, ont_id=U(991))
+        return olt
+
+    def otro_con_la_mac(self, **mas):
+        self.lab.contratos[958].update(mac_address=MAC.lower(), ont_id=U(991), **mas)
+
+    def test_la_mac_se_lee_de_la_olt(self):
+        self.con_olt()
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual((d["paso"], d["falla"], d["mac"]), ("listo", None, MAC))
+        self.assertIn(("PUT", f"/contracts/{U(3957)}", {"mac_address": MAC}), self.wispro.escritos)
+
+    def test_la_olt_la_da_un_rato_despues(self):
+        olt = self.con_olt(mac=None)
+        threading.Timer(0.4, lambda: olt.onts[self.indice].update(macs={0: MAC})).start()
+        self.seguir(**self.ONT)
+        self.assertEqual(self.hasta_que_pare()["mac"], MAC)
+
+    def test_en_ese_lugar_hay_otra_ont(self):
+        self.con_olt(serie="4857544300000009")
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual((d["paso"], d["mac"]), ("mac", None))
+
+    def test_la_olt_no_contesta_y_la_trae_wispro(self):
+        self.con_olt().cerrar()
+        self.lab.trae_mac = True
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual((d["paso"], d["falla"]), ("listo", None))
+
+    def test_ont_reutilizada(self):
+        self.con_olt()
+        self.otro_con_la_mac(state="disabled")
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual(d["paso"], "mac")
+        self.assertEqual({k: d["mac_en"][k] for k in ("mac", "contrato", "estado", "se_puede")}, {"mac": MAC, "contrato": 958, "estado": "deshabilitado", "se_puede": True})
+        self.assertTrue(d["mac_en"]["nombre"])
+        self.assertEqual(self.lab.contratos[958]["mac_address"], MAC.lower())  # sin permiso no se toca el otro contrato
+        self.assertEqual(self.seguir(sacar_de=391)[0], 202)  # otro número: no vale
+        self.assertEqual(self.hasta_que_pare()["paso"], "mac")
+        self.assertEqual(self.lab.contratos[958]["mac_address"], MAC.lower())
+        self.assertEqual(self.seguir(sacar_de=958)[0], 202)
+        d = self.hasta_que_pare()
+        self.assertEqual((d["paso"], d["mac"], d["mac_en"]), ("listo", MAC, None))
+        self.assertIsNone(self.lab.contratos[958]["mac_address"])
+        self.assertEqual(len(self.lab.aplicaciones), 1)
+
+    def test_ont_reutilizada_de_un_contrato_activo(self):
+        # La dio la OLT: es de esta ONT, así que en el otro contrato ya no sirve. Escrita a mano puede ser un error.
+        self.con_olt()
+        self.otro_con_la_mac()
+        self.seguir(**self.ONT)
+        d = self.hasta_que_pare()
+        self.assertEqual((d["mac_en"]["estado"], d["mac_en"]["se_puede"]), ("activo", True))
+        self.seguir(sacar_de=958)
+        self.assertEqual(self.hasta_que_pare()["paso"], "listo")
+
+    def test_wispro_no_deja_sacarla(self):
+        self.con_olt()
+        self.otro_con_la_mac(state="disabled")
+        self.wispro.escrituras[("PUT", f"/contracts/{U(3958)}")] = lambda d: (200, {"status": 200, "data": {}})
+        self.lab.contratos[957].update(ont_id=U(990), ont_serial_number=SERIE, interface_gpon="0/15/11", ont_number="5")
+        self.seguir(sacar_de=958)
+        d = self.hasta_que_pare()
+        self.assertIn("sacala ahí", d["falla"])
+        self.assertIsNone(self.lab.contratos[957]["mac_address"])
+
+    def test_mac_a_mano_de_otro_contrato(self):
+        self.lab.trae_mac = False
+        self.otro_con_la_mac()
         self.lab.contratos[957].update(ont_id=U(990))
         self.seguir(mac=MAC)
         d = self.hasta_que_pare()
         self.assertIn("#958", d["falla"])
+        self.assertFalse(d["mac_en"]["se_puede"])
+        self.seguir(mac=MAC, sacar_de=958)
+        self.assertEqual(self.hasta_que_pare()["paso"], "mac")
         self.assertEqual(self.wispro.escritos, [])
 
     def test_aplicar_que_falla_y_se_reintenta(self):

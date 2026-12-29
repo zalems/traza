@@ -93,7 +93,8 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   GET    /api/tecnicos/alta?red=ID&contrato=N   una: {paso (datos|ont|mac|servidor|listo), faltan, haciendo, falla,
                                          ont, mac, ip, nap, naps, cliente}; por ahora, solo para quien administra
   GET    /api/tecnicos/alta/onts?red=ID&contrato=N   las ONT sin autorizar que ve la OLT del contrato
-  POST   /api/tecnicos/alta            {red, contrato, serie, interfaz, mac?}: hace lo que falte en segundo plano (202)
+  POST   /api/tecnicos/alta            {red, contrato, serie, interfaz, mac?, sacar_de?}: hace lo que falte en segundo plano (202);
+                                         sacar_de: el contrato que tiene la MAC de esta ONT (reutilizada), para sacársela
   POST   /api/tecnicos/alta/nap        {red, contrato, nap}: la caja NAP del contrato en Wispro
   GET    /api/tecnicos/contrato?red=ID&orden=UUID[&refrescar=1]   lo que se sabe del interesado de una orden de instalación:
                                          {contrato (si ya tiene), impide, datos, planes}
@@ -3301,6 +3302,22 @@ def mac_canonica(valor):
     return ":".join(t[i:i + 2] for i in range(0, 12, 2))
 
 
+def mac_de_la_wan(eq: dict, c: dict):
+    """La MAC de la WAN de la ONT de un contrato, según la OLT; None si no la da o si en ese lugar hay otra ONT."""
+    lugar, n = (interfaz_pon(c.get("interface_gpon")) or "").split("/"), str(c.get("ont_number") or "")
+    sn = sn_canonico(c.get("ont_serial_number"))
+    if len(lugar) != 3 or not n.isdigit() or not sn:
+        return None
+    marco, placa, puerto = (int(x) for x in lugar)
+    indice = f"{0xFA000000 + (marco << 19) + (placa << 13) + (puerto << 8)}.{int(n)}"
+    with Snmp(eq["host"], eq["snmp"]["puerto"], eq["snmp"]["community"], plazo=10) as s:
+        suya = [v for i, v in s.recorrer(f"{HW_ONT_CONFIG}.3.{indice.split('.')[0]}", crudo=True) if i == indice.split(".")[1]]
+        if not suya or sn_canonico(suya[0].hex()) != sn:
+            return None
+        macs = [v for i, v in s.recorrer(f"{HW_ONT_IP}.4.{indice}", crudo=True) if i == "0"]
+    return mac_canonica(macs[0].hex()) if macs else None
+
+
 def faltan_alta(c: dict) -> list:
     return ([] if c.get("state") == "enabled" else ["habilitar el contrato"]) + [n for campo, n in ALTA_FALTAN if not c.get(campo)]
 
@@ -4076,6 +4093,7 @@ HW_PON_TRAFICO = "1.3.6.1.4.1.2011.6.128.1.1.4.21.1"
 HW_PON_OPTICA = HW_XPON + ".23.1"  # hwGponOltOpticsDdmInfoTable (ifIndex): 1 °C, 2 tensión (0,01 V), 3 corriente (mA), 4 emite (0,01 dBm)
 HW_ONT_CONFIG = HW_XPON + ".43.1"  # hwGponDeviceOntConfigInfoTable (ifIndex.ONT): 3 serie, 9 descripción
 HW_ONT_CONTROL = HW_XPON + ".46.1"  # hwGponDeviceOntControlInfoTable: 15 estado (1 en línea), 20 distancia (m), 23 última caída, 24 causa
+HW_ONT_IP = HW_XPON + ".49.1"  # hwGponDeviceOntIpConfigInfoTable (ifIndex.ONT.WAN): 4 MAC de la WAN
 HW_ONT_OPTICA = HW_XPON + ".51.1"  # hwGponDeviceOntOpticalDdmInfoTable: 4 recibe (0,01 dBm)
 CAUSAS_HUAWEI = {1: "LOS", 2: "LOSi/LOBi", 3: "LOFi", 4: "SFi", 5: "LOAi", 6: "LOAMi", 7: "deactive ONT fails",
                  8: "deactive ONT success", 9: "reset ONT", 10: "re-register ONT", 11: "pop up fail", 13: "dying-gasp",
@@ -5793,6 +5811,8 @@ class Integraciones:
         with self._candado:
             marcha = dict(self._altas.get((red_id, c["id"])) or {})
         d = dw.contrato(c)
+        en = marcha.get("mac_en")
+        otro = dw.por_id.get(en["id"]) if en and not c.get("mac_address") else None
         aca = d["ubicacion"]
         cerca = sorted((haversine_m(aca, u), texto_corto(n.get("name"), 80) or "", n["id"]) for n in dw.naps
                        for u in [ubicacion(n.get("latitude"), n.get("longitude"))] if u) if aca else []
@@ -5800,6 +5820,8 @@ class Integraciones:
                 "faltan": faltan_alta(c), "haciendo": marcha.get("haciendo"), "falla": marcha.get("falla"),
                 "ont": {"serie": texto_corto(c.get("ont_serial_number"), 40), "interfaz": interfaz_pon(c.get("interface_gpon")),
                         "numero": texto_corto(c.get("ont_number"), 10)} if c.get("ont_id") else None,
+                "mac_en": {"mac": en["mac"], "contrato": otro.get("public_id"), "nombre": dw.contrato(otro)["cliente"], "se_puede": en["se_puede"],
+                           "estado": {"disabled": "deshabilitado"}.get(otro.get("state"), "activo")} if otro else None,
                 "mac": mac_canonica(c.get("mac_address")), "ip": texto_corto(c.get("ip"), 60),
                 "nap": texto_corto((dw.naps_por_id.get(c.get("nap_id")) or {}).get("name"), 80),
                 "naps": [{"id": i, "nombre": n, "metros": round(m)} for m, n, i in cerca[:8]]}
@@ -5830,7 +5852,7 @@ class Integraciones:
             raise ApiError(HTTPStatus.BAD_GATEWAY, "Wispro contestó que sí, pero no guardó la caja NAP.")
         log.info("alta %s de la red %s: caja NAP por %s", numero, red_id, usuario)
 
-    def seguir_alta(self, red_id: int, numero: int, serie, interfaz, mac, usuario: str) -> dict:
+    def seguir_alta(self, red_id: int, numero: int, serie, interfaz, mac, sacar_de, usuario: str) -> dict:
         """Hace lo que falte del alta, en segundo plano, desde el paso en que haya quedado."""
         w, _, c = self._contrato_alta(red_id, numero)
         cid = c["id"]
@@ -5860,7 +5882,7 @@ class Integraciones:
         def hacer():
             falla = None
             try:
-                self._hacer_alta(w, red_id, cid, serie, interfaz, mac, marcha, turno)
+                self._hacer_alta(w, red_id, cid, serie, interfaz, mac, sacar_de, marcha, turno)
             except (IntegracionError, ApiError) as err:
                 falla = str(err) if isinstance(err, ApiError) else f"Wispro {err}."
             except Exception:  # noqa: BLE001 - que no quede «haciendo» para siempre
@@ -5873,7 +5895,7 @@ class Integraciones:
         threading.Thread(target=hacer, daemon=True, name=f"alta-{numero}").start()
         return {"haciendo": paso}
 
-    def _hacer_alta(self, w, red_id: int, cid: str, serie, interfaz, mac, marcha: dict, turno):
+    def _hacer_alta(self, w, red_id: int, cid: str, serie, interfaz, mac, sacar_de, marcha: dict, turno):
         def parar(texto):
             raise ApiError(HTTPStatus.CONFLICT, texto)
 
@@ -5895,19 +5917,49 @@ class Integraciones:
                 parar(f"Wispro no autorizó la ONT: {dicho}.")
         marcha["haciendo"] = "mac"
         if not c.get("mac_address") and mac:
-            otro = next((x for x in w.todo("/contracts") if x.get("id") != cid and mac_canonica(x.get("mac_address")) == mac), None)
-            if otro:
-                parar(f"Esa MAC ya está en el contrato #{otro.get('public_id')}.")
-            w._pedir(f"{w.url}/contracts/{cid}", "PUT", {"mac_address": mac})
+            self._cargar_mac(w, cid, mac, mac == self._mac_de_olt(red_id, c), sacar_de, marcha, parar)
         fin = time.monotonic() + (30 if mac else ALTA_ESPERA_MAC)
         while not (c := self._releer(w, cid)).get("mac_address"):
             if time.monotonic() > fin:
-                parar("Wispro todavía no trajo la MAC de la WAN. Fijate que la ONT esté prendida y probá de nuevo, o cargá la MAC a mano.")
+                parar("Ni la OLT ni Wispro muestran todavía la MAC de la WAN. Fijate que la ONT esté prendida y probá de nuevo, o cargá la MAC a mano.")
+            # La da la OLT apenas la ONT levanta la WAN; Wispro demora más, y no la carga si está en otro contrato.
+            if not mac and (mac := self._mac_de_olt(red_id, c)):
+                self._cargar_mac(w, cid, mac, True, sacar_de, marcha, parar)
+                fin = time.monotonic() + 30
+                continue
             time.sleep(ALTA_CADA)
         marcha["haciendo"] = "servidor"
         with turno:
             self._aplicar_mikrotik(w, c["server_configuration_id"], parar)
         self._anotar_alta(red_id, cid, aplicado=mac_canonica(c["mac_address"]))
+
+    def _mac_de_olt(self, red_id: int, c: dict):
+        for eq in self.equipos(red_id):
+            if self.se_lee(eq):
+                try:
+                    mac = mac_de_la_wan(eq, c)
+                except IntegracionError as err:  # queda lo que traiga Wispro
+                    log.info("la OLT %s no dio la MAC del contrato %s: %s", eq["nombre"], c.get("public_id"), err)
+                    continue
+                if mac:
+                    return mac
+        return None
+
+    def _cargar_mac(self, w, cid: str, mac: str, de_la_olt: bool, sacar_de, marcha: dict, parar):
+        """Pone la MAC en el contrato. Si está en otros, la saca solo del que se dio permiso (`sacar_de`)."""
+        for otro in w.todo("/contracts"):
+            if otro.get("id") == cid or mac_canonica(otro.get("mac_address")) != mac:
+                continue
+            # Si la dio la OLT es de esta ONT y en el otro contrato ya no sirve; escrita a mano, puede ser un error.
+            puede = de_la_olt or otro.get("state") == "disabled"
+            if not puede or sacar_de != otro.get("public_id"):
+                marcha["mac_en"] = {"mac": mac, "id": otro["id"], "se_puede": puede}
+                parar(f"La MAC {mac} ya está en el contrato #{otro.get('public_id')}.")
+            w._pedir(f"{w.url}/contracts/{otro['id']}", "PUT", {"mac_address": None})
+            if self._releer(w, otro["id"]).get("mac_address"):
+                parar(f"Wispro no dejó sacar la MAC del contrato #{otro.get('public_id')}: sacala ahí y tocá «Seguir».")
+            log.info("MAC %s: pasa del contrato %s al %s", mac, otro.get("public_id"), cid)
+        w._pedir(f"{w.url}/contracts/{cid}", "PUT", {"mac_address": mac})
 
     @staticmethod
     def _aplicar_mikrotik(w, servidor: str, parar):
@@ -8420,7 +8472,7 @@ class Handler(BaseHTTPRequestHandler):
             integ.nap_alta(red_id, numero, data.get("nap"), user)
             return HTTPStatus.OK, {"ok": True}
         if path == "/api/tecnicos/alta" and method == "POST":
-            return HTTPStatus.ACCEPTED, integ.seguir_alta(red_id, numero, data.get("serie"), data.get("interfaz"), data.get("mac"), user)
+            return HTTPStatus.ACCEPTED, integ.seguir_alta(red_id, numero, data.get("serie"), data.get("interfaz"), data.get("mac"), data.get("sacar_de"), user)
         raise ApiError(HTTPStatus.NOT_FOUND, "No existe esa ruta.")
 
     def route_ordenes(self, method: str, path: str, q, user: str):
