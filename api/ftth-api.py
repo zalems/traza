@@ -99,7 +99,7 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   GET    /api/tecnicos/contrato?red=ID&orden=UUID[&refrescar=1]   lo que se sabe del interesado de una orden de instalación:
                                          {contrato (si ya tiene), impide, datos, planes}
                                          con nueva=1 en lugar de la orden: lo que pide un alta desde cero, sin interesado
-  POST   /api/tecnicos/contrato        {red, orden, nombre, documento, telefono, correo?, persona?, iva?, calle, numero, ciudad, plan, cliente?}
+  POST   /api/tecnicos/contrato        {red, orden, nombre, documento, telefono, correo?, cuit?, persona?, iva?, calle, numero, ciudad, plan, cliente?}
                                          o {red, nueva: true, …, latitud, longitud}:
                                          crea el cliente y el contrato en Wispro (201 {contrato, avisos}); si se parece a
                                          clientes que ya están, 200 {parecidos} y se repite con cliente = su id o «nuevo»
@@ -3154,16 +3154,17 @@ class FichasTecnicos:
         return None
 
 
-def contrato_de_prospecto(p: dict, interesado: dict, dw, anotado=None):
+def contrato_de_prospecto(p: dict, interesado: dict, dw, anotado=None, desde=None):
     """(el contrato de un interesado o None, si Wispro los tiene vinculados). La mesa de ventas no se entera de un
-    contrato hecho aparte: sin el vínculo, es el que cargó la app o el único hecho después a nombre de la misma persona."""
+    contrato hecho aparte: sin el vínculo, es el que cargó la app o el único hecho después a nombre de la misma persona.
+    desde: cuándo se creó la orden (el prospecto no trae su fecha)."""
     if dw is None:
         return None, False
     if p.get("contract_id") in dw.por_id:
         return dw.por_id[p["contract_id"]], True
     if anotado in dw.por_id:
         return dw.por_id[anotado], False
-    desde, documento = momento(p.get("created_at")), solo_digitos(interesado.get("national_identification_number"))
+    desde, documento = momento(desde), solo_digitos(interesado.get("national_identification_number"))
     nombre = palabras_de(interesado.get("name"))
     if desde is None or not (len(documento) >= 7 or len(nombre) >= 2):
         return None, False
@@ -3195,7 +3196,7 @@ def agenda_json(da: DatosAgenda, fichas: FichasTecnicos, anotados: dict) -> dict
         if ficha is not None or not p:
             return ficha
         interesado = da.interesados.get(p.get("lead_id")) or {}
-        c, vinculado = contrato_de_prospecto(p, interesado, fichas.dw, anotados.get(p["id"]))
+        c, vinculado = contrato_de_prospecto(p, interesado, fichas.dw, anotados.get(p["id"]), o.get("created_at"))
         return {**fichas.contrato(c), "vinculado": vinculado} if c else ficha_prospecto(p, interesado)
 
     nombres = {e["id"]: texto_corto(e.get("name"), 80) or "Sin nombre" for e in da.empleados}
@@ -5805,18 +5806,33 @@ class Integraciones:
         return {k[len(antes):]: v.get("contrato") for k, v in self._registro_altas().items() if k.startswith(antes) and isinstance(v, dict)}
 
     @staticmethod
-    def _vincular(w, prospecto: str, cid: str) -> bool:
-        """Le dice a la Mesa de ventas cuál es el contrato del interesado. Se relee: puede contestar que sí y no guardarlo."""
-        try:
-            w._pedir(f"{w.url}/sale_desk/prospects/{prospecto}", "PATCH", {"prospect": {"contract_id": cid}})
-            quedo = w.get(f"/sale_desk/prospects/{prospecto}").get("data")
-        except IntegracionError as err:
-            log.warning("el interesado %s no se pudo vincular con su contrato: Wispro %s", prospecto, err)
-            return False
-        if not isinstance(quedo, dict) or quedo.get("contract_id") != cid:
-            log.warning("el interesado %s no se pudo vincular con su contrato: Wispro no lo guardó", prospecto)
-            return False
-        return True
+    def _vincular(w, p: dict, cid: str) -> bool:
+        """Le dice a la Mesa de ventas cuál es el contrato del interesado. Wispro contesta que sí aunque no lo guarde:
+        se relee después de cada una de las formas que admite su referencia, y el registro dice cuál sirvió."""
+        ruta = f"{w.url}/sale_desk/prospects/{p['id']}"
+        servicios = [{"id": s["id"], "contract_id": cid} for s in p.get("services") or [] if isinstance(s, dict) and s.get("id")]
+        formas = [("dentro", ruta, {"prospect": {"contract_id": cid}}), ("suelto", ruta, {"contract_id": cid}),
+                  ("en la dirección", f"{ruta}?{urlencode({'prospect[contract_id]': cid})}", {"prospect": {"contract_id": cid}})]
+        if servicios:
+            formas.append(("con el servicio", ruta, {"prospect": {"contract_id": cid, "services_attributes": servicios}}))
+        for forma, url, cuerpo in formas:
+            try:
+                w._pedir(url, "PATCH", cuerpo)
+                dijo = "contestó que sí, pero no lo guardó"
+            except IntegracionError as err:
+                dijo = str(err)
+                if err.codigo is None:  # no contesta: no se insiste
+                    log.warning("interesado %s: sin vincular con su contrato, Wispro %s", p.get("public_id"), dijo)
+                    return False
+            try:
+                quedo = w.get(f"/sale_desk/prospects/{p['id']}").get("data")
+            except IntegracionError:
+                quedo = None
+            if isinstance(quedo, dict) and quedo.get("contract_id") == cid:
+                log.info("interesado %s: vinculado con su contrato (%s)", p.get("public_id"), forma)
+                return True
+            log.warning("interesado %s: sin vincular con su contrato (%s), Wispro %s", p.get("public_id"), forma, dijo)
+        return False
 
     def _vincular_orden(self, red_id: int, w, da, o: dict):
         """Antes de cerrar una instalación: si su interesado no tiene el contrato, se le pone."""
@@ -5825,11 +5841,11 @@ class Integraciones:
             return
         try:
             c, vinculado = contrato_de_prospecto(p, da.interesados.get(p.get("lead_id")) or {}, self.datos_wispro(red_id)[0],
-                                                 self._contratos_anotados(red_id).get(p["id"]))
+                                                 self._contratos_anotados(red_id).get(p["id"]), o.get("created_at"))
         except IntegracionError:
             return
         if c is not None and not vinculado:
-            self._vincular(w, p["id"], c["id"])
+            self._vincular(w, p, c["id"])
 
     def _anotar_alta(self, red_id: int, cid: str, **campos):
         with self._candado:
@@ -6106,7 +6122,7 @@ class Integraciones:
         if not fresco and any(cid and cid not in dw.por_id for cid in (p.get("contract_id"), anotado)):
             dw = self.datos_wispro(red_id, True)[0]
         lead = da.interesados.get(p.get("lead_id")) or {}
-        return w, dw, p, lead, contrato_de_prospecto(p, lead, dw, anotado)[0]
+        return w, dw, p, lead, contrato_de_prospecto(p, lead, dw, anotado, o.get("created_at"))[0]
 
     @staticmethod
     def _impide_contrato(p: dict):
@@ -6137,6 +6153,12 @@ class Integraciones:
             comunes[campo] = next(iter(usa(ultimas)), None)
         return opciones, comunes
 
+    @staticmethod
+    def _ciudad(dw) -> str:
+        """La de la mayoría de los clientes (las altas nuevas suelen traer el departamento en su lugar)."""
+        hay = Counter(x["city"].strip() for x in dw.clientes.values() if isinstance(x.get("city"), str) and x["city"].strip())
+        return hay.most_common(1)[0][0] if hay else modelo_contrato(dw.contratos)["address_city"] or ""
+
     def _alta_nueva(self, red_id: int) -> dict:
         w = self.wispro(red_id)
         if w is None:
@@ -6144,8 +6166,8 @@ class Integraciones:
         dw = self.datos_wispro(red_id)[0]
         opciones, comunes = self._facturacion(dw)
         return {"contrato": None, "impide": None, "planes": self._planes_contrato(w, dw, {}), "opciones": opciones,
-                "datos": {**dict.fromkeys(("nombre", "documento", "telefono", "correo", "calle", "numero"), ""),
-                          "ciudad": modelo_contrato(dw.contratos)["address_city"] or "", "plan": None, **comunes}}
+                "datos": {**dict.fromkeys(("nombre", "documento", "telefono", "correo", "cuit", "calle", "numero"), ""),
+                          "ciudad": self._ciudad(dw), "plan": None, **comunes}}
 
     def contrato_tecnicos(self, red_id: int, orden, refrescar: bool) -> dict:
         """orden None: un alta desde cero."""
@@ -6162,8 +6184,8 @@ class Integraciones:
         opciones, comunes = self._facturacion(dw)
         return {"contrato": None, "impide": self._impide_contrato(p), "planes": planes, "opciones": opciones,
                 "datos": {"nombre": texto_corto(lead.get("name"), 120) or "", "documento": solo_digitos(lead.get("national_identification_number")),
-                          "telefono": telefono_de(lead) or "", "correo": texto_corto(lead.get("email"), 120) or "", **comunes, "calle": texto_corto(g.get("street"), 120) or "", "numero": texto_corto(g.get("number"), 20) or "",
-                          "ciudad": texto_corto(g.get("city"), 80) or modelo_contrato(dw.contratos)["address_city"] or "",
+                          "telefono": telefono_de(lead) or "", "correo": texto_corto(lead.get("email"), 120) or "", "cuit": "", **comunes, "calle": texto_corto(g.get("street"), 120) or "", "numero": texto_corto(g.get("number"), 20) or "",
+                          "ciudad": texto_corto(g.get("city"), 80) or self._ciudad(dw),
                           "plan": pedido if any(x["id"] == pedido for x in planes) else None}}
 
     @staticmethod
@@ -6197,7 +6219,10 @@ class Integraciones:
         correo = data["correo"].strip() if isinstance(data.get("correo"), str) else ""
         if correo and not re.fullmatch(r"[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}", correo[:121]):
             raise ApiError(HTTPStatus.BAD_REQUEST, "Revisá el correo.")
-        factura = {"email": correo} if correo else {}
+        cuit = solo_digitos(data.get("cuit"))
+        if cuit and len(cuit) != 11:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "El CUIT lleva 11 números.")
+        factura = {**({"email": correo} if correo else {}), **({"taxpayer_identification_number": cuit} if cuit else {})}
         for campo, de_wispro, dice in CONTRATO_FACTURA:
             if data.get(campo) in (None, ""):
                 continue
@@ -6306,7 +6331,7 @@ class Integraciones:
                 avisos.append(f"Wispro no guardó algunos datos del contrato ({', '.join(no_quedo(c))}): revisalo ahí.")
         except IntegracionError as err:
             avisos.append(f"El contrato quedó cargado, pero no se pudo comprobar: Wispro {err}.")
-        if orden is not None and not self._vincular(w, p["id"], cid):
+        if orden is not None and not self._vincular(w, p, cid):
             avisos.append("El contrato quedó cargado, pero Wispro no lo vinculó con el interesado: en la Mesa de ventas va a seguir pendiente.")
         return {"contrato": c.get("public_id"), "avisos": avisos}
 
@@ -6327,7 +6352,7 @@ class Integraciones:
                 faltan = no_quedo()
         except IntegracionError as err:
             log.warning("la facturación del cliente %s no se pudo completar: Wispro %s", cliente, err)
-        nombres = {"email": "el correo", **{k: dice for _, k, dice in CONTRATO_FACTURA}}
+        nombres = {"email": "el correo", "taxpayer_identification_number": "el CUIT", **{k: dice for _, k, dice in CONTRATO_FACTURA}}
         return [f"El cliente quedó cargado, pero falta revisar en Wispro {' y '.join(nombres[k] for k in faltan)}."] if faltan else []
 
     # --- el WiFi

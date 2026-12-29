@@ -131,3 +131,4 @@ fieldset input { width: 20px; min-height: 20px; accent-color: var(--primario); }
 .tilde input { flex: none; width: 20px; min-height: 20px; accent-color: var(--primario); }
 #aviso-wifi:empty, #aviso-alta:empty, #aviso-nuevo:empty { display: none; }
 main:empty { display: none; }
+.hecha { color: var(--acento); font-weight: 650; }

@@ -20,7 +20,7 @@ const guardar = (k, v) => { try { localStorage.setItem(`tecnicos.${k}`, v); } ca
 
 const olvidar = (k) => { try { localStorage.removeItem(`tecnicos.${k}`); } catch { /* sin almacenamiento */ } };
 
-const estado = { seccion: 'ordenes', id: null, fichas: new Map(), cerradas: new Set(), mensaje: '', red: null, quien: guardado('quien'), agenda: null, caidas: null, altas: null, conOnt: null, clientes: null,
+const estado = { seccion: 'ordenes', id: null, fichas: new Map(), cerradas: new Set(), cierres: new Map(), mensaje: '', red: null, quien: guardado('quien'), agenda: null, caidas: null, altas: null, conOnt: null, clientes: null,
   fallas: {}, cargando: 0, pedido: 0 };
 
 async function leer(ruta, opciones = {}) {
@@ -86,6 +86,7 @@ function tarjetaOrden(o) {
       el('span', {}, linea([o.numero && `Orden ${o.numero}`, o.estado === 'to_reschedule' && textoEstado(o.estado)]))),
     titulo(nombreDe(o.cliente) ?? tipoOrden(o.tipo), 'ordenes', o.id),
     ...datosCliente(o.cliente),
+    altaHecha(o) && el('p', { class: 'hecha' }, 'Alta hecha: falta cerrar la orden'),
     o.descripcion && el('p', { class: 'texto' }, o.descripcion),
     el('p', { class: 'gris' }, linea([o.tecnico ?? 'Sin asignar', o.reclamo && `del reclamo ${o.reclamo}`])),
     verTodo(),
@@ -138,13 +139,41 @@ function alAlta({ id, tipo, cliente: c }) {
   if (estado.altas.altas.some((a) => a.contrato === c.contrato)) return enlace('altas', c.contrato, 'Dar el alta');
   return tipo === 'installation' ? enlace('altas', c.contrato, 'Ver el alta y el WiFi') : null;
 }
-// Y del alta terminada a su orden, para completarla y cerrarla.
+// Un alta con todo listo cuya orden sigue abierta en Wispro: se cierra con un toque.
+const altaHecha = ({ tipo, cliente: c }) => Boolean(tipo === 'installation' && c?.contrato && c.sn && estado.altas?.habilitado
+  && !estado.altas.altas.some((a) => a.contrato === c.contrato));
+function cierreAlta(o, conNotas) {
+  const c = o.cliente;
+  const cierre = estado.cierres.get(o.id);
+  const b = el('button', { type: 'button', class: 'primario' }, cierre?.ocupado ? 'Cerrando en Wispro…' : `Terminar y cerrar la orden ${o.numero ?? ''}`.trim());
+  b.disabled = Boolean(cierre?.ocupado);
+  b.addEventListener('click', async () => {
+    estado.cierres.set(o.id, { ocupado: true });
+    dibujar();
+    try {
+      await leer('/api/tecnicos/terminar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ red: estado.red, orden: o.id, resultado: 'success',
+        texto: `Alta hecha. ${linea([`Contrato #${c.contrato}`, c.sn && `ONT ${c.sn}`, c.ip && `IP ${c.ip}`, c.nap && `caja ${c.nap}`])}`,
+        tecnico: estado.quien && estado.quien !== 'ninguno' ? estado.quien : o.tecnico_id ?? null }) });
+      estado.cierres.delete(o.id);
+      cerrada({ id: o.id, que: 'orden', numero: o.numero });
+    } catch (err) {
+      estado.cierres.set(o.id, { falla: err.message });
+      dibujar();
+    }
+  });
+  return el('article', { class: 'cierre-alta' }, el('h3', {}, 'El alta está hecha'),
+    el('p', { class: 'gris' }, 'La orden sigue abierta en Wispro hasta que se cierre. Después no se puede volver a abrir desde la app.'),
+    !c.nap && el('p', { class: 'gris' }, 'Todavía no tiene la caja NAP cargada.'),
+    cierre?.falla && el('p', { class: 'aviso', role: 'alert' }, cierre.falla),
+    el('div', { class: 'acciones' }, b, conNotas && enlace('ordenes', o.id, 'Agregar notas o fotos')));
+}
+// Y del alta terminada a su orden.
 function dibujarCierre() {
   const { seccion, id, conOnt, agenda } = estado;
   const o = seccion === 'altas' && conOnt !== null && conOnt === Number(id)
     && agenda?.ordenes.find((x) => x.tipo === 'installation' && x.cliente?.contrato === conOnt);
   $('su-orden').hidden = !o;
-  $('su-orden').replaceChildren(...(o ? [enlace('ordenes', o.id, `Completar y cerrar la orden ${o.numero ?? ''}`.trim())] : []));
+  $('su-orden').replaceChildren(...(o ? [cierreAlta(o, true)] : []));
 }
 
 function tarjetaCaida(c) {
@@ -210,7 +239,7 @@ function detalle() {
     if (!o) return [vacio('Esta orden ya no está entre las pendientes.')];
     const r = o.reclamo && reclamos.find((x) => x.numero === o.reclamo);
     return [fichaCliente(o.cliente), o.cliente?.vinculado === false && el('p', { class: 'gris' },
-      `Wispro no tiene vinculado el contrato #${o.cliente.contrato} con esta orden: la app lo vincula al cerrarla como resuelta.`), alAlta(o), texto(o.descripcion),
+      `Wispro no tiene vinculado el contrato #${o.cliente.contrato} con esta orden: la app lo vincula al cerrarla como resuelta.`), alAlta(o), altaHecha(o) && cierreAlta(o), texto(o.descripcion),
       ficha('Orden', datosOrden(o), r ? enlace('reclamos', r.id, `Ver el reclamo ${r.numero}`) : o.reclamo && el('p', { class: 'gris' }, `Del reclamo ${o.reclamo}`))];
   }
   const r = reclamos.find((x) => String(x.id) === id);
@@ -272,19 +301,21 @@ function loAbierto() {
   const x = agenda[seccion].find((y) => String(y.id) === id);
   return { que: seccion === 'ordenes' ? 'orden' : 'reclamo', id, red, abierta: Boolean(x), numero: x?.numero, tecnico: x?.tecnico_id, reclamo: x?.reclamo };
 }
+function cerrada(o) {
+  estado.cerradas.add(o.id);
+  sinCerradas();
+  estado.mensaje = o.que === 'reclamo' ? `Reclamo ${o.numero ?? ''} cerrado.`
+    : `Orden ${o.numero ?? ''} cerrada.${o.reclamo ? ` El reclamo ${o.reclamo} sigue en Reclamos hasta que se cierre.` : ''}`;
+  setTimeout(() => { estado.mensaje = ''; dibujar(); }, 15000);
+  if (o.que === 'orden' && estado.seccion === 'altas') location.hash = 'ordenes';
+  else volver();
+  cargar(true);
+}
 const mostrarTrabajo = armarTrabajo({
   pedir: leer, el,
   borrador: { leer: (id) => guardado(`borrador.${id}`), guardar: (id, t) => (t ? guardar(`borrador.${id}`, t) : olvidar(`borrador.${id}`)) },
   firma: (o) => (estado.quien && estado.quien !== 'ninguno' ? estado.quien : o.tecnico ?? null),
-  alCerrar: (o) => {
-    estado.cerradas.add(o.id);
-    sinCerradas();
-    estado.mensaje = o.que === 'reclamo' ? `Reclamo ${o.numero ?? ''} cerrado.`
-      : `Orden ${o.numero ?? ''} cerrada.${o.reclamo ? ` El reclamo ${o.reclamo} sigue en Reclamos hasta que se cierre.` : ''}`;
-    setTimeout(() => { estado.mensaje = ''; dibujar(); }, 15000);
-    volver();
-    cargar(true);
-  },
+  alCerrar: (o) => cerrada(o),
   alAnotar: () => cargar(true),
 });
 const mostrarAlta = armarAlta({ pedir: leer, el, fichaCliente, alCambiar: () => cargar(),

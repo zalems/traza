@@ -293,7 +293,7 @@ await v.click('a[href="#cargar/o3"]');
 await v.waitForSelector('#form-contrato');
 comprobar(await v.inputValue('#c-nombre') === 'Suárez Carla' && await v.inputValue('#c-plan') === 'p50' && await entra(v), 'el contrato de un interesado, con lo que ya se sabe');
 await v.click('#cargar-contrato');
-comprobar(!escritos.some(([r]) => r === '/api/tecnicos/contrato') && /DNI o CUIT/.test(await v.textContent('#aviso-nuevo')), 'sin el documento no se manda');
+comprobar(!escritos.some(([r]) => r === '/api/tecnicos/contrato') && /DNI/.test(await v.textContent('#aviso-nuevo')), 'sin el documento no se manda');
 await v.fill('#c-documento', '30111222');
 await v.click('#actualizar');
 await v.waitForTimeout(400);
@@ -430,11 +430,25 @@ comprobar(!/Clave1234/.test(await v.content()) && !(await v.evaluate(() => JSON.
 await v.screenshot({ path: `${CAPTURAS}app-wifi-listo.png`, fullPage: true });
 // De ahí a cerrar la orden, y de la orden otra vez al alta aunque ya no esté pendiente.
 altas = { ...altas, altas: altas.altas.filter((a) => a.contrato !== 957) };
+Object.assign(alta.cliente, { sn: 'HWTC11112222', ip: '10.46.0.9' });
 await v.click('#actualizar');
 await v.click('#su-orden a[href="#ordenes/o9"]');
 await v.waitForFunction(() => /Ver el alta y el WiFi/.test(document.querySelector('a[href="#altas/957"]')?.textContent ?? ''));
 comprobar(await v.isVisible('#trabajo') && !(await v.isVisible('#su-orden')), 'terminada el alta se pasa a cerrar la orden, y se puede volver');
 await v.screenshot({ path: `${CAPTURAS}app-alta-orden.png`, fullPage: true });
+// Un toque cierra la orden del alta hecha.
+await v.goto(`${BASE}/app/#ordenes`);
+await v.waitForFunction(() => /Alta hecha: falta cerrar la orden/.test(document.querySelector('main').textContent));
+comprobar(await v.locator('text=Alta hecha: falta cerrar').count() === 1, 'la lista dice qué altas ya están hechas');
+await v.screenshot({ path: `${CAPTURAS}app-alta-hecha-lista.png` });
+await v.click('a[href="#ordenes/o9"]');
+await v.waitForSelector('.cierre-alta button');
+await v.screenshot({ path: `${CAPTURAS}app-alta-cerrar.png`, fullPage: true });
+await v.click('.cierre-alta button');
+await v.waitForFunction(() => /Orden 9 cerrada/.test(document.querySelector('main').textContent));
+const alTerminar = escritos.at(-1);
+comprobar(alTerminar[0] === '/api/tecnicos/terminar' && alTerminar[1].orden === 'o9' && alTerminar[1].resultado === 'success' && /Alta hecha\. Contrato #957/.test(alTerminar[1].texto) && !/null|undefined/.test(alTerminar[1].texto), 'cierra la orden con lo que se hizo');
+comprobar(await v.locator('a[href="#ordenes/o9"]').count() === 0, 'y sale de las pendientes');
 await v.goto(`${BASE}/app/#clientes/391`);
 await v.waitForSelector('#wifi-nombre');
 comprobar(await v.locator('#wifi .aviso').count() === 0, 'también desde la ficha del cliente, sin avisos de antes');
@@ -455,15 +469,15 @@ const buscadas = [];
 await z.context().route('https://nominatim.openstreetmap.org/**', (r) => { buscadas.push(new URL(r.request().url()).searchParams.get('q'));
   return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify([{ lat: '-32.85', lon: '-61.15', display_name: 'Belgrano, Carcarañá' }]) }); });
 contrato = { contrato: null, impide: null, planes: [{ id: 'p20', nombre: 'PLAN FULL 20 M' }, { id: 'p50', nombre: 'PLAN PREMIUM 50 M' }],
-  opciones: { persona: ['physical', 'legal'], iva: ['final_consumer', 'registered'] },
-  datos: { nombre: '', documento: '', telefono: '', correo: '', calle: '', numero: '', ciudad: 'Carcarañá', plan: null, persona: 'physical', iva: 'final_consumer' } };
+  opciones: { persona: ['other', 'physical'], iva: ['fantasy'] },
+  datos: { nombre: '', documento: '', telefono: '', correo: '', calle: '', numero: '', ciudad: 'Carcarañá', plan: null, persona: 'other', iva: 'fantasy' } };
 await z.goto(`${BASE}/app/#ordenes`);
 await z.waitForSelector('a[href="#cargar/nueva"]');
 await z.screenshot({ path: `${CAPTURAS}app-ordenes-nueva-alta.png` });
 await z.click('a[href="#cargar/nueva"]');
 await z.waitForSelector('#form-contrato');
-comprobar(await z.textContent('#titulo') === 'Nueva alta' && await z.inputValue('#c-iva') === 'final_consumer' && await entra(z), 'un alta desde cero, con la facturación de siempre');
-comprobar(/Responsable inscripto/.test(await z.textContent('#c-iva')), 'las opciones en castellano');
+comprobar(await z.textContent('#titulo') === 'Nueva alta' && await z.inputValue('#c-persona') === 'other' && await z.locator('#c-iva').count() === 0 && await entra(z), 'un alta desde cero: lo que es igual en todos no se pregunta');
+comprobar(/Persona física/.test(await z.textContent('#c-persona')), 'las opciones en castellano');
 const antesNueva = escritos.length;
 for (const [k, valor] of [['nombre', 'Nieto Rosa'], ['documento', '28333444'], ['telefono', '3476 400222'], ['calle', 'Belgrano'], ['numero', '77']]) await z.fill(`#c-${k}`, valor);
 await z.selectOption('#c-plan', 'p20');
@@ -484,7 +498,7 @@ respuestas = [[201, { contrato: 970, avisos: [] }]];
 await z.click('#cargar-contrato');
 await z.waitForSelector('#nuevo a[href="#altas/970"]');
 const alCrear = escritos.at(-1)[1];
-comprobar(alCrear.nueva === true && !('orden' in alCrear) && alCrear.latitud === -32.8571 && alCrear.iva === 'final_consumer' && alCrear.plan === 'p20', 'lo que se manda');
+comprobar(alCrear.nueva === true && !('orden' in alCrear) && alCrear.latitud === -32.8571 && alCrear.iva === 'fantasy' && alCrear.plan === 'p20', 'lo que se manda');
 await z.click('nav [data-ir=ordenes]');
 await z.click('a[href="#cargar/nueva"]');
 await z.waitForSelector('#form-contrato');
