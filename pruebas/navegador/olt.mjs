@@ -20,11 +20,11 @@ await page.evaluate(() => {
 await page.waitForFunction(() => (window.ftth.map.getSource('senal-cajas')?.serialize().data.features ?? []).length >= 10, null, { timeout: 20000 });
 const cajasMapa = await page.evaluate(() => Object.fromEntries(window.ftth.map.getSource('senal-cajas').serialize().data.features
   .map((f) => [window.ftth.herramientas.red.state.elementos.get(f.properties.id).properties.nombre, `${f.properties.nivel}|${f.properties.texto}`])));
-comprobar(cajasMapa.HP1C1 === 'bien|−21,9 · 10 libres', `HP1C1 en el mapa: ${cajasMapa.HP1C1}`);
-comprobar(cajasMapa.HP1C2 === 'bien|−20,4 · llena', `HP1C2 llena: ${cajasMapa.HP1C2}`);
-comprobar(cajasMapa.HP1C3 === 'mal|−26,4 · 9 libres', `HP1C3 con señal baja: ${cajasMapa.HP1C3}`);
-comprobar(cajasMapa.HP1C5 === 'caida|sin señal · 10 libres', `HP1C5 sin señal: ${cajasMapa.HP1C5}`);
-comprobar(cajasMapa.HP1C9 === 'bien|−21,4 · llena', `HP1C9 sobrecargada: ${cajasMapa.HP1C9}`);
+comprobar(cajasMapa.HP1C1 === 'bien|−21,9 dBm', `HP1C1 en el mapa: ${cajasMapa.HP1C1}`);
+comprobar(cajasMapa.HP1C2 === 'bien|−20,4 dBm', `HP1C2: ${cajasMapa.HP1C2}`);
+comprobar(cajasMapa.HP1C3 === 'mal|−26,4 dBm', `HP1C3 con señal baja: ${cajasMapa.HP1C3}`);
+comprobar(cajasMapa.HP1C5 === 'caida|sin señal', `HP1C5 sin señal: ${cajasMapa.HP1C5}`);
+comprobar(cajasMapa.HP1C9 === 'bien|−21,4 dBm', `HP1C9: ${cajasMapa.HP1C9}`);
 await page.waitForTimeout(1500);
 if (movil) await page.click('.senal-titulo');
 await page.waitForSelector('.senal-ver-cajas');

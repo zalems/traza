@@ -5,7 +5,7 @@
 // la red, del nodo hacia afuera. Se prende y se apaga con un botón de la barra de arriba; la
 // carta y las fichas usan los mismos datos (el estado de las ONT se pide una vez por minuto).
 // Con la señal prendida, cada NAP lleva un anillo del color de cómo reciben sus
-// clientes y, al acercar, la potencia promedio y las bocas libres. Al lado del botón
+// clientes y, de cerca, la potencia promedio debajo de su nombre. Al lado del botón
 // de la señal va el que abre el tablero de la OLT; la leyenda, con sus cuentas, queda
 // sobre el mapa, arriba a la izquierda.
 
@@ -26,6 +26,7 @@ const CAPAS = ['senal-halo', 'senal-linea', 'senal-flujo', 'senal-flechas', 'sen
 // Cómo reciben los clientes de una caja (los mismos colores que las fibras).
 export const NIVELES = { bien: '#0b9d58', atencion: '#ef9a00', mal: '#dc2b25', caida: '#8f1d18', ninguno: '#7c8890' };
 const DEBAJO_DE_CAJAS = 'red-elementos-sel'; // el anillo va debajo del dibujo de la caja
+const DEBAJO_DE_NOMBRES = 'red-cajas-etiquetas'; // la potencia no le quita el lugar al nombre
 // Rayas que avanzan en el sentido de la línea (de MapLibre, "animate a line").
 const FLUJO = [
   [0, 4, 3], [0.5, 4, 2.5], [1, 4, 2], [1.5, 4, 1.5], [2, 4, 1], [2.5, 4, 0.5], [3, 4, 0],
@@ -95,14 +96,11 @@ function leyendaAbiertaGuardada() {
 const reducido = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
-// Lo que se escribe junto a una caja en el mapa: "−21,3 · 5 libres".
+// Lo que se suma de cerca al nombre de una caja en el mapa: "−21,3 dBm" o "sin señal". Las bocas
+// libres no van en el mapa: están en la ficha, en el cartel del mouse y en el tablero de la OLT.
 export function textoCaja(r) {
-  const partes = [];
-  if (r.nivel === 'caida') partes.push('sin señal');
-  else if (r.promedio !== null) partes.push(dbTexto(r.promedio));
-  if (r.sobrecargada) partes.push('llena');
-  else if (r.libres !== null) partes.push(r.libres === 0 ? 'llena' : `${r.libres} ${r.libres === 1 ? 'libre' : 'libres'}`);
-  return partes.join(' · ');
+  if (r.nivel === 'caida') return 'sin señal';
+  return r.promedio === null ? '' : `${dbTexto(r.promedio)} dBm`;
 }
 
 export function setupSenal({ map, red, irA, abrirOlt }) {
@@ -251,7 +249,7 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
       filter: ['!=', ['get', 'nivel'], 'ninguno'],
       layout: { visibility: activa ? 'visible' : 'none' },
       paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 4, 15, 11.5, 18, 17.5, 21, 23],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 4, 15, 13.5, 17, 17.5, 19, 23.5, 21, 28],
         'circle-color': color,
         'circle-opacity': 0.2,
         'circle-stroke-color': color,
@@ -262,7 +260,7 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
       id: 'senal-cajas-texto',
       type: 'symbol',
       source: 'senal-cajas',
-      minzoom: 15,
+      minzoom: 17,
       filter: ['!=', ['get', 'texto'], ''],
       layout: {
         visibility: activa ? 'visible' : 'none',
@@ -270,7 +268,9 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
         'text-font': ['Noto Sans Medium'],
         'text-size': 11,
         'text-anchor': 'top',
-        'text-offset': [0, 2.6], // debajo del nombre de la caja
+        // Debajo del nombre de la caja, que tiene su capa más arriba y gana si no entran los dos.
+        'text-offset': ['interpolate', ['linear'], ['zoom'], 17, ['literal', [0, 3.05]], 19, ['literal', [0, 3.75]], 21, ['literal', [0, 4.4]]],
+        'text-padding': 0,
         'text-optional': true,
       },
       paint: {
@@ -278,7 +278,7 @@ export function setupSenal({ map, red, irA, abrirOlt }) {
         'text-halo-color': '#ffffff',
         'text-halo-width': 1.6,
       },
-    });
+    }, map.getLayer(DEBAJO_DE_NOMBRES) ? DEBAJO_DE_NOMBRES : undefined);
     capas = true;
     aplicarVisibilidad();
     if (activa) construir();
