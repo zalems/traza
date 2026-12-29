@@ -275,6 +275,10 @@ await t.waitForFunction(() => document.querySelector('h1').textContent === 'Recl
 const [rutaR, r8] = escritos.at(-1);
 comprobar(rutaR === '/api/tecnicos/terminar' && r8.reclamo === 'r8' && !('orden' in r8) && !('resultado' in r8) && r8.texto === 'Quedó bien', 'el cierre del reclamo');
 comprobar(/Reclamo 8 cerrado/.test(await t.textContent('main')) && await t.locator('a[href="#reclamos/r8"]').count() === 0, 'el reclamo cerrado sale de la lista');
+// Si se reabre en Wispro, vuelve a aparecer aunque la app siga abierta.
+await t.evaluate(() => { const ahora = Date.now; Date.now = () => ahora() + 180000; });
+await t.click('#actualizar');
+await t.waitForSelector('a[href="#reclamos/r8"]');
 await t.goto(`${BASE}/app/#ordenes/ya-no/1`);
 await t.waitForSelector('#fotos img');
 comprobar(await t.locator('#trabajo textarea').isHidden(), 'el enlace de Wispro muestra las imágenes de una orden cerrada, sin poder cargar');

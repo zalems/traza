@@ -20,7 +20,7 @@ const guardar = (k, v) => { try { localStorage.setItem(`tecnicos.${k}`, v); } ca
 
 const olvidar = (k) => { try { localStorage.removeItem(`tecnicos.${k}`); } catch { /* sin almacenamiento */ } };
 
-const estado = { seccion: 'ordenes', id: null, fichas: new Map(), cerradas: new Set(), cierres: new Map(), mensaje: '', red: null, quien: guardado('quien'), agenda: null, caidas: null, altas: null, conOnt: null, clientes: null,
+const estado = { seccion: 'ordenes', id: null, fichas: new Map(), cerradas: new Map(), cierres: new Map(), mensaje: '', red: null, quien: guardado('quien'), agenda: null, caidas: null, altas: null, conOnt: null, clientes: null,
   fallas: {}, cargando: 0, pedido: 0 };
 
 async function leer(ruta, opciones = {}) {
@@ -305,7 +305,7 @@ function loAbierto() {
   return { que: seccion === 'ordenes' ? 'orden' : 'reclamo', id, red, abierta: Boolean(x), numero: x?.numero, tecnico: x?.tecnico_id, reclamo: x?.reclamo };
 }
 function cerrada(o, avisos) {
-  estado.cerradas.add(o.id);
+  estado.cerradas.set(o.id, Date.now());
   sinCerradas();
   estado.mensaje = o.que === 'reclamo' ? `Reclamo ${o.numero ?? ''} cerrado.`
     : `Orden ${o.numero ?? ''} cerrada.${o.reclamo ? ` El reclamo ${o.reclamo} sigue en Reclamos hasta que se cierre.` : ''}`;
@@ -334,9 +334,9 @@ const loDelWifi = () => {
   if (red === null || !/^\d{1,9}$/.test(id ?? '') || !estado.altas?.habilitado) return null;
   return seccion === 'clientes' || (seccion === 'altas' && estado.conWifi === Number(id)) ? { red, contrato: Number(id), alta: seccion === 'altas' } : null;
 };
-// Una lectura que venía de antes del cierre todavía puede traerla.
+// Una lectura que venía de antes del cierre todavía puede traerla. Pasados dos minutos, si está es que se reabrió.
 const sinCerradas = () => {
-  for (const s of estado.agenda ? ['ordenes', 'reclamos'] : []) estado.agenda[s] = estado.agenda[s].filter((x) => !estado.cerradas.has(x.id));
+  for (const s of estado.agenda ? ['ordenes', 'reclamos'] : []) estado.agenda[s] = estado.agenda[s].filter((x) => !(Date.now() - estado.cerradas.get(x.id) < 120000));
 };
 
 function dibujar() {

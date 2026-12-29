@@ -3094,7 +3094,8 @@ class DatosAgenda:
 
 
 def reclamo_abierto(r: dict) -> bool:
-    return r.get("state") not in RECLAMO_TERMINADO and not r.get("closed_at")
+    # Uno reabierto vuelve a pendiente y conserva la fecha en que se había cerrado: manda el estado.
+    return r["state"] not in RECLAMO_TERMINADO if r.get("state") else not r.get("closed_at")
 
 
 class FichasTecnicos:

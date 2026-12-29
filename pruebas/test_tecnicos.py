@@ -287,6 +287,15 @@ class CompletarTest(TecnicosTest):
         self.assertEqual((d["notas"], d["errores"]), ([], ["Wispro no entregó las notas de esta orden: se ven en Wispro."]))
         self.assertEqual(pedidos, [{}])  # sin paginar
 
+    def test_reclamo_reabierto(self):
+        # Al reabrirlo, Wispro lo pasa a pendiente y deja la fecha en que se había cerrado.
+        r = self.reclamo_falso(4)
+        r.update(state="pending", closed_at="2026-12-29T18:36:00.000-03:00")
+        d = self.ok("GET", f"/api/tecnicos/agenda?red={self.r}&fresca=1")
+        self.assertIn(4, [x["numero"] for x in d["reclamos"]])
+        self.ok("POST", "/api/tecnicos/terminar", {"red": self.r, "reclamo": r["id"], "texto": "Listo", "tecnico": U(502)})
+        self.assertEqual(r["state"], "closed")
+
     def test_ver_un_reclamo_cerrado(self):
         # El enlace que queda en Wispro se abre después de cerrar: no es una orden, no se piden sus notas.
         r = self.reclamo_falso(4)
