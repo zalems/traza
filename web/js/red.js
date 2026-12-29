@@ -26,9 +26,13 @@ const porTipo = (tabla, campo, fallback) => [
 ];
 
 const variante = ['match', ['get', 'estado'], 'proyectado', 'proyectado', 'baja', 'baja', 'lleno'];
-const iconoElemento = ['concat', 'red-', ['get', 'tipo'], '-', variante];
+// De lejos, el dibujo simple; de cerca, el detallado (iconos.js dibuja los dos).
+const ZOOM_DETALLE = 16;
+const iconoElemento = ['step', ['zoom'],
+  ['concat', 'red-', ['get', 'tipo'], '-', variante],
+  ZOOM_DETALLE, ['concat', 'red-', ['get', 'tipo'], '-', variante, '-detalle']];
 // Tamaño de los íconos según el zoom (la misma curva en el estilo y en el cálculo de toques).
-const CURVA_ICONO = [[11, 0.55], [15, 0.85], [17, 1], [20, 1.2]];
+const CURVA_ICONO = [[11, 0.55], [15, 0.85], [17, 1.1], [19, 1.5], [21, 1.8]];
 const tamIcono = ['interpolate', ['linear'], ['zoom'], ...CURVA_ICONO.flat()];
 function escalaIcono(z) {
   if (z <= CURVA_ICONO[0][0]) return CURVA_ICONO[0][1];
@@ -44,8 +48,11 @@ const anchoCable = (base) => {
   return ['interpolate', ['linear'], ['zoom'], 12, ['*', base * 0.5, factor], 16, ['*', base, factor], 20, ['*', base * 1.8, factor]];
 };
 
+// Lo que lleva su nombre siempre a la vista: gana el lugar frente a los nombres de los clientes.
+const CON_NOMBRE = ['nap', 'caja', 'botella', 'nodo'];
+
 const collection = (features) => ({ type: 'FeatureCollection', features });
-const CAPAS_ELEMENTOS = ['red-postes', 'red-elementos', 'red-elementos-etiquetas', 'red-postes-etiquetas'];
+const CAPAS_ELEMENTOS = ['red-postes', 'red-elementos', 'red-elementos-etiquetas', 'red-postes-etiquetas', 'red-cajas-etiquetas'];
 const CAPAS_CABLES = ['red-cables-halo', 'red-cables', 'red-cables-proyectado', 'red-cables-etiquetas'];
 const punto = (coordinates, properties) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates } });
 
@@ -208,7 +215,8 @@ export function setupRed({ map, maplibregl, usuario }) {
       source: 'red-elementos',
       filter: ['==', ['id'], -1],
       paint: {
-        'circle-radius': ['+', ['/', porTipo(ELEMENTOS, 'tam', 24), 2], 7],
+        'circle-radius': ['interpolate', ['linear'], ['zoom'],
+          ...CURVA_ICONO.flatMap(([z, v]) => [z, ['+', ['*', porTipo(ELEMENTOS, 'tam', 24), Math.max(v, 1) * 0.55], 6]])],
         'circle-color': 'rgba(232, 89, 12, 0.16)',
         'circle-stroke-color': SIGNAL,
         'circle-stroke-width': 3,
@@ -243,13 +251,13 @@ export function setupRed({ map, maplibregl, usuario }) {
       type: 'symbol',
       source: 'red-elementos',
       minzoom: 16,
-      filter: ['!=', ['get', 'tipo'], 'poste'],
+      filter: ['!', ['in', ['get', 'tipo'], ['literal', ['poste', ...CON_NOMBRE]]]],
       layout: {
         'text-field': ['get', 'nombre'],
         'text-font': FONT_MEDIUM,
         'text-size': 11,
         'text-anchor': 'top',
-        'text-offset': [0, 1.08],
+        'text-offset': ['interpolate', ['linear'], ['zoom'], 16, ['literal', [0, 0.95]], 19, ['literal', [0, 1.4]], 21, ['literal', [0, 1.65]]],
         'text-optional': true,
       },
       paint: { 'text-color': '#16222c', ...halo },
@@ -269,6 +277,33 @@ export function setupRed({ map, maplibregl, usuario }) {
         'text-optional': true,
       },
       paint: { 'text-color': '#4d5b65', 'text-halo-color': '#ffffff', 'text-halo-width': 1.3 },
+    });
+    // El nombre de las NAP, cajas, botellas y nodos, pegado al dibujo. Va arriba de los demás
+    // textos porque MapLibre ubica primero los de las capas de más arriba: si no entran todos, el
+    // que queda es este. El ícono transparente reserva el lugar del dibujo: ningún nombre lo pisa.
+    add({
+      id: 'red-cajas-etiquetas',
+      type: 'symbol',
+      source: 'red-elementos',
+      minzoom: 15,
+      filter: ['in', ['get', 'tipo'], ['literal', CON_NOMBRE]],
+      layout: {
+        'icon-image': iconoElemento,
+        'icon-size': tamIcono,
+        'icon-allow-overlap': true,
+        'icon-padding': 0,
+        'text-field': ['get', 'nombre'],
+        'text-font': FONT_MEDIUM,
+        'text-size': ['interpolate', ['linear'], ['zoom'], 15, 11.5, 17, 12.5, 19, 13.5, 21, 14.5],
+        'text-anchor': 'top',
+        'text-offset': ['interpolate', ['linear'], ['zoom'],
+          15, ['literal', [0, 1.05]], 17, ['literal', [0, 1.3]], 19, ['literal', [0, 1.6]], 21, ['literal', [0, 1.85]]],
+        'text-max-width': 14,
+        'text-padding': 1,
+        'text-optional': true,
+        'symbol-sort-key': ['-', 0, porTipo(ELEMENTOS, 'orden', 0)],
+      },
+      paint: { 'icon-opacity': 0, 'text-color': '#16222c', 'text-halo-color': '#ffffff', 'text-halo-width': 2 },
     });
 
     // Dibujo en curso: línea, puntos, puntos intermedios, el elemento al que

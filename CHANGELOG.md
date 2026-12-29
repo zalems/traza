@@ -1,5 +1,17 @@
 # Cambios
 
+## 0.34.0 · 29/12/2026
+
+Cambia solo el visor del mapa. La API, la app, la base y nginx no cambian.
+
+- **Debajo de cada caja va su nombre**, pegado al dibujo. Con la señal prendida se leía «16 libres» y el nombre no
+  aparecía: los dos textos se disputaban el lugar y ganaba el de las bocas. Ahora el nombre se ve desde más lejos y
+  tiene prioridad sobre los nombres de los clientes y la potencia.
+- **De cerca, la potencia promedio va debajo del nombre** («−21,9 dBm» o «sin señal»). Las bocas libres siguen en la
+  ficha de la caja, en el cartel del mouse y en el tablero de la OLT.
+- **Dibujos con más detalle al acercar:** la NAP con su tapa y sus bocas, la caja con la bandeja, la botella con el
+  domo y los cables, el nodo con sus equipos y la casa del cliente. Crecen más con el zoom y no se ven borrosos.
+
 ## 0.33.0 · 29/12/2026
 
 Cambian la API y la app. El APK, la base y nginx no cambian.

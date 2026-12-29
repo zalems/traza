@@ -6,7 +6,8 @@ for t in "humo.mjs" "barra.mjs" "barra.mjs movil" "olt.mjs" "olt.mjs movil" "olt
     "equipos.mjs" "equipos.mjs movil" "equipos.mjs movil claro" "placas.mjs" "placas.mjs movil" "placas.mjs movil claro" \
     "filtros.mjs" "filtros.mjs movil" "filtros.mjs movil claro" \
     "corte.mjs" "corte.mjs movil" "corte.mjs movil claro" \
-    "pon-nap.mjs" "pon-nap.mjs movil" "pon-nap.mjs movil claro"; do
+    "pon-nap.mjs" "pon-nap.mjs movil" "pon-nap.mjs movil claro" \
+    "etiquetas.mjs" "etiquetas.mjs movil" "etiquetas.mjs movil claro"; do
   a=$(date +%s)
   # shellcheck disable=SC2086
   salida="$(node $t 2>&1)"; rc=$?

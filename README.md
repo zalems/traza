@@ -227,7 +227,7 @@ se consultan recién cuando alguien las elige.
   plegada en una línea; se despliega tocándola. Con la señal prendida, cada
   NAP lleva un anillo del color de cómo reciben sus clientes (verde: bien;
   naranja: para mirar; rojo: señal baja; rojo oscuro: toda la caja sin señal)
-  y, de cerca, la potencia promedio y las bocas libres ("−21,3 · 5 libres").
+  y, de cerca, la potencia promedio debajo de su nombre ("−21,3 dBm").
 - **La OLT.** El botón de debajo del de la señal abre el tablero de la OLT de
   la red, con lo que el panel leyó de ella (solo lee; no cambia nada en la
   OLT). *Resumen*: cuántas ONT hay, cuántas en línea, cuántas sin señal y por
