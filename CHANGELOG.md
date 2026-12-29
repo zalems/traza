@@ -1,5 +1,21 @@
 # Cambios
 
+## 0.30.0 · 29/12/2026
+
+El alta ya no espera a que Wispro traiga la MAC, y resuelve las ONT reutilizadas. Cambian la API y la app.
+El APK, la base y nginx no cambian. Sigue siendo **solo para quien administra**.
+
+- **La MAC de la WAN se lee de la OLT** (por SNMP, sin cambiar nada en ella) apenas la ONT levanta, después de
+  comprobar que en ese lugar esté esa serie, y se carga en el contrato. Si la OLT no la da, queda lo de antes:
+  la que traiga Wispro o la que se escriba a mano.
+- **ONT reutilizada:** si su MAC quedó en otro contrato, la app dice en cuál, de quién es y si está activo.
+  Con un toque se saca de ahí y el alta sigue. Sin ese toque no se cambia el otro contrato.
+- **La app dice cuándo la ONT tomó la IP del contrato**, según la OLT.
+- **Pedir el ACS en el alta:** antes de autorizar la ONT, carga en el contrato el perfil TR-069 que la lleva al ACS
+  (Wispro no deja hacerlo después). Se prende con `"perfil"` en `data/acs.json`. Si Wispro no autoriza la ONT, el
+  próximo intento va sin el perfil. Falta ver en un alta real que con eso aparezca en el ACS.
+- Una MAC escrita a mano solo se puede sacar de un contrato deshabilitado: puede ser un error de tipeo.
+
 ## 0.29.0 · 29/12/2026
 
 El WiFi se pide durante el alta y se pone solo. Cambian la API y la app. El APK, la base y nginx no

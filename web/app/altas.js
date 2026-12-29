@@ -3,6 +3,7 @@
 import { pasosAlta } from './agenda.js';
 
 const CADA_MS = 5000;
+const IP_MS = 20000; // mientras la ONT no toma su IP
 const $ = (id) => document.getElementById(id);
 const SENAL = { hecho: '✓', haciendo: '…', sigue: '→', falta: '' };
 const DICE = { hecho: 'hecho', haciendo: 'en curso', sigue: 'sigue este', falta: 'pendiente' };
@@ -51,6 +52,7 @@ export function armarAlta({ pedir, el, fichaCliente, alCambiar, alVer }) {
 
   function loQueSigue() {
     if (alta.paso === 'datos') return [el('p', { class: 'gris' }, 'Completá el contrato en Wispro y tocá «Actualizar».')];
+    if (alta.paso === 'listo' && alta.tomo_la_ip) return [el('p', { class: 'aviso bueno' }, 'Listo: la ONT ya tomó su IP. Comprobá que navega.')];
     if (alta.paso === 'listo') return [el('p', { class: 'aviso bueno' }, 'Listo. Ahora comprobá que la ONT navega: puede tardar hasta diez minutos en tomar la IP. Si no toma, reiniciala.')];
     if (alta.paso === 'ont') {
       return [onts && !onts.length && el('p', { class: 'aviso' }, 'La OLT no ve ninguna ONT sin autorizar. Fijate que esté prendida y con la fibra conectada, y buscá de nuevo.'),
@@ -65,9 +67,16 @@ export function armarAlta({ pedir, el, fichaCliente, alCambiar, alVer }) {
           elegida && boton('Dar el alta', { id: 'seguir', class: 'primario' }, () => seguir({ serie: elegida.serie, interfaz: elegida.interfaz })))].filter(Boolean);
     }
     if (alta.paso === 'mac') {
-      const campo = el('input', { id: 'mac', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'Vacía: la trae Wispro' });
+      const campo = el('input', { id: 'mac', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', placeholder: 'Vacía: se lee sola' });
       campo.value = mac;
       campo.addEventListener('input', () => { mac = campo.value; });
+      const otro = alta.mac_en;
+      if (otro?.se_puede) {
+        return [el('p', {}, `Esta ONT ya se usó: su MAC quedó en el contrato #${otro.contrato}, de ${otro.nombre || 'un cliente sin nombre'} (${otro.estado}). Para usarla acá hay que sacarla de ahí.`),
+          otro.estado === 'activo' && el('p', { class: 'aviso' }, 'Ese contrato está activo: antes de seguir, fijate que ese cliente ya no use esta ONT.'),
+          el('div', { class: 'acciones' }, boton(`Sacarla del #${otro.contrato} y seguir`, { id: 'sacar-mac', class: 'primario' }, () => seguir({ sacar_de: otro.contrato, ...(mac.trim() && { mac: mac.trim() }) })),
+            boton('Probar de nuevo', {}, () => seguir({})))].filter(Boolean);
+      }
       return [el('label', { for: 'mac', class: 'rotulo' }, 'MAC de la WAN, solo si hace falta cargarla a mano'), campo,
         el('div', { class: 'acciones' }, boton('Seguir', { id: 'seguir', class: 'primario' }, () => {
           if (mac.trim() && mac.replace(/[\s:.-]/g, '').length !== 12) {
@@ -107,6 +116,7 @@ export function armarAlta({ pedir, el, fichaCliente, alCambiar, alVer }) {
     dibujar();
     clearTimeout(reloj);
     if (alta?.haciendo) reloj = setTimeout(leer, CADA_MS);
+    else if (alta?.paso === 'listo' && alta.tomo_la_ip === false) reloj = setTimeout(leer, IP_MS);
   }
 
   async function buscar() {

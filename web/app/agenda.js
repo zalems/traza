@@ -149,7 +149,7 @@ export function pasosAlta(a) {
     datos: a.faltan.length ? `Falta en Wispro: ${a.faltan.join(', ')}.` : null,
     ont: a.ont ? [a.ont.serie, a.ont.interfaz && `PON ${a.ont.interfaz}${a.ont.numero ? `:${a.ont.numero}` : ''}`].filter(Boolean).join(' · ')
       : a.haciendo === 'ont' ? 'Puede tardar un minuto.' : null,
-    mac: a.mac ?? (a.haciendo === 'mac' ? 'Wispro la trae sola de la ONT. Suele tardar unos dos minutos.' : null),
+    mac: a.mac ?? (a.haciendo === 'mac' ? 'Se lee de la OLT cuando la ONT levanta. Puede tardar un par de minutos.' : null),
     servidor: va > 3 && a.ip ? `IP reservada: ${a.ip}` : a.haciendo === 'servidor' ? 'Aplicando los cambios en el MikroTik.' : null,
   };
   return PASOS_ALTA.map(([p, titulo], i) => ({ titulo, detalle: detalles[p],

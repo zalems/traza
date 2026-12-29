@@ -41,8 +41,10 @@ export function armarWifi({ pedir, el }) {
     if (!wifi) return tarjeta(!aviso && el('p', { class: 'gris' }, 'Buscando la ONT en el ACS…'), aviso && boton('Probar de nuevo', {}, leer));
     if (wifi.estado === 'sin_acs' || (wifi.estado === 'sin_ont' && !cual.alta)) return $('wifi').replaceChildren(); // no hay nada para hacer acá
     if (wifi.estado !== 'listo') {
-      const falta = wifi.estado === 'no_esta' && [el('p', { class: 'aviso' }, `La ONT todavía no está en el ACS. En Wispro, abrí el contrato #${cual.contrato}, menú Herramientas, y asignale el WisproBOX.`),
-        el('p', { class: 'gris' }, 'Aparece sola unos minutos después, y acá se ve. Si no, reiniciá la ONT.')];
+      const aMano = `En Wispro, abrí el contrato #${cual.contrato}, menú Herramientas, y asignale el WisproBOX.`;
+      const falta = wifi.estado === 'no_esta' && (wifi.pedido ? [el('p', { class: 'aviso' }, 'La ONT todavía no está en el ACS. El alta ya lo pidió: puede tardar unos minutos, y acá se ve.'),
+        el('p', { class: 'gris' }, `Si en diez minutos no aparece, reiniciá la ONT. Si sigue igual: ${aMano}`)] : [el('p', { class: 'aviso' }, `La ONT todavía no está en el ACS. ${aMano}`),
+        el('p', { class: 'gris' }, 'Aparece sola unos minutos después, y acá se ve. Si no, reiniciá la ONT.')]);
       return tarjeta(...(falta || []), comoSalio(), ...(wifi.espera && !corrigiendo ? cargado()
         : [el('p', {}, 'Dejá cargado el WiFi: se pone solo cuando la ONT aparezca en el ACS.'), ...formulario(true)]));
     }
