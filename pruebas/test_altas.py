@@ -217,10 +217,12 @@ class AltasTest(tecnicos.TecnicosTest):
         self.assertEqual(self.lab.maximo, 1)  # de a uno
 
     def test_contrato_incompleto(self):
-        self.lab.contratos[957].update(mikrotik_interface_id=None, dhcp_enabled=False)
+        self.lab.contratos[958].update(mikrotik_interface_id=None)  # varias altas reales no la tienen
+        self.assertEqual(self.ver(958)["paso"], "ont")
+        self.lab.contratos[957].update(ip=None, dhcp_enabled=False)
         d = self.ver()
         self.assertEqual(d["paso"], "datos")
-        self.assertEqual(d["faltan"], ["la interfaz del MikroTik", "habilitar DHCP"])
+        self.assertEqual(d["faltan"], ["la dirección IP", "habilitar DHCP"])
         self.assertEqual(self.seguir(**self.ONT)[0], 409)
         self.assertEqual(self.wispro.escritos, [])
 

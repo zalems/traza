@@ -120,7 +120,7 @@ export function datosCliente(c, detalle, ahora = Date.now()) {
 }
 
 // La dirección de cada pantalla: #seccion o #seccion/lo-que-se-abrió.
-export const SECCIONES = ['ordenes', 'reclamos', 'clientes', 'caidas', 'altas'];
+export const SECCIONES = ['ordenes', 'reclamos', 'clientes', 'caidas', 'altas', 'cargar'];
 export const ruta = (seccion, id) => `#${seccion}/${encodeURIComponent(id)}`;
 export function leerRuta(hash) {
   // Un tercer dato dice de qué red es: va en los enlaces que quedan en Wispro.
