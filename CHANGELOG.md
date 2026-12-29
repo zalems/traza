@@ -1,5 +1,12 @@
 # Cambios
 
+## 0.34.1 · 29/12/2026
+
+Cambian la API y la app. El APK, la base y nginx no cambian.
+
+- **Un reclamo reabierto en Wispro vuelve a aparecer en la app.** Al reabrirlo queda pendiente pero conserva la fecha
+  en que se había cerrado, y la app lo tomaba por cerrado. También vuelve si la app siguió abierta desde el cierre.
+
 ## 0.34.0 · 29/12/2026
 
 Cambia solo el visor del mapa. La API, la app, la base y nginx no cambian.
