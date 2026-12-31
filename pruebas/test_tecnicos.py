@@ -168,6 +168,23 @@ class TecnicosTest(base.IntegracionesTest):
         self.assertFalse(d["mas"])
         self.assertEqual(self.pedir("GET", f"/api/tecnicos/clientes?red={red}&q=a")[0], 400)
 
+    def test_clientes_para_el_agente(self):
+        red = self.red("Agente")
+        d = self.ok("GET", f"/api/agente/clientes?red={red}")
+        por = {c["contrato"]: c for c in d["clientes"]}
+        ficha = self.ok("GET", f"/api/tecnicos/clientes?red={red}&q=391")["clientes"][0]
+        self.assertEqual(set(por[391]), {"contrato", "estado", "telefonos", "nap", "interfaz", "ont"})  # nada que diga quién es ni dónde vive
+        self.assertEqual((por[391]["estado"], por[391]["nap"], por[391]["ont"]), (ficha["estado"], ficha["nap"], ficha["ont"]))
+        self.assertIn(ficha["telefono"], por[391]["telefonos"])
+        self.assertEqual(d["errores"], [])
+        self.assertTrue(d["leido"])
+        texto = json.dumps(d)
+        for secreto in ("secreto", TOKEN, "ana@ejemplo.com", ficha["nombre"], ficha["direccion"], ficha["sn"]):
+            self.assertNotIn(secreto, texto)
+        otra = self.red("Agente ajena")
+        self.assertEqual(self.con_redes(f"/api/agente/clientes?red={otra}", str(red))[0], 403)
+        self.assertEqual(self.pedir("POST", "/api/agente/clientes", {"red": red})[0], 404)
+
     def test_falla_una_lectura(self):
         red = self.red("Falla")
         antes = self.wispro.rutas["/help_desk/issues"]
