@@ -110,6 +110,8 @@ Wispro y el panel de la OLT (se configuran en el servidor, ver "integraciones"):
   POST   /api/tecnicos/wifi            {red, contrato, nombre, nombre5?, clave}: lo cambia en segundo plano (202); si la ONT
                                          no está en el ACS, lo deja cargado y lo pone cuando aparezca. {…, cancelar: true}: lo saca
   GET    /api/tecnicos/clientes?red=ID&q=TEXTO   hasta 30 fichas: por nombre, contrato, dirección, NAP o serie
+  GET    /api/agente/clientes?red=ID   para el agente de WhatsApp: {leido (la OLT), wispro_leido, clientes: [{contrato, estado,
+                                       telefonos, nap, interfaz, ont}]}. Sin nombre ni dirección. Solo lectura
   POST   /api/integracion/nap/medir    {elemento}: potencia en vivo de las ONTs de la NAP, por Wispro
   POST   /api/integracion/cliente/medir  {elemento}
   POST   /api/integracion/nap/importar {elemento, contratos}: agrega al mapa los clientes que faltan
@@ -6697,6 +6699,23 @@ class Integraciones:
             out.update(buscar_fichas(dw, FichasTecnicos(dw, dp), texto))
         return out
 
+    def clientes_agente(self, red_id: int) -> dict:
+        """Cada contrato con sus teléfonos y cómo está su ONT, para que el agente de WhatsApp sepa de quién es un
+        chat. Sin nombre, dirección, documento ni serie: no le hacen falta."""
+        out = {"configurada": self.estado(red_id), "errores": [], "leido": None, "wispro_leido": None, "clientes": []}
+        dw, dp = self._leer(red_id, False, out)
+        if dw is None:
+            return out
+        fichas = FichasTecnicos(dw, dp)
+        out["leido"], out["wispro_leido"] = dp.leido if dp is not None else None, dw.cuando
+        for c in dw.contratos:
+            cli, f = dw.clientes.get(c.get("client_id")) or {}, fichas.contrato(c)
+            telefonos = [t for t in (texto_corto(cli.get(k), 60) for k in ("phone_mobile", "phone")) if t]
+            ont = f["ont"]
+            out["clientes"].append({"contrato": f["contrato"], "estado": f["estado"], "telefonos": telefonos, "nap": f["nap"],
+                                    "interfaz": ont["interfaz"] if ont else None, "ont": ont})
+        return out
+
     def _panel_json(self, dp):
         return {"leido": dp.leido, "onts": dp.total, "olts": dp.olts, "umbrales": dp.umbrales}
 
@@ -9054,6 +9073,10 @@ class Handler(BaseHTTPRequestHandler):
             if len(re.sub(r"[^a-z0-9]", "", normalizado(texto))) < 2 and not re.fullmatch(r"#\d", texto):
                 raise ApiError(HTTPStatus.BAD_REQUEST, "Escribí al menos dos letras o números.")
             return HTTPStatus.OK, self.integraciones.clientes_tecnicos(red_id, texto)
+        if path == "/api/agente/clientes" and method == "GET":
+            if self.integraciones is None:
+                raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Las integraciones no están disponibles en este servidor.")
+            return HTTPStatus.OK, self.integraciones.clientes_agente(self.red_param(q("red")))
         if path.startswith("/api/olt/equipos"):
             return self.route_equipos(method, path, q, user)
 

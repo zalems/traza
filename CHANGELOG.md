@@ -1,5 +1,13 @@
 # Cambios
 
+## 0.35.0 · 31/12/2026
+
+Cambia solo la API. El visor, la app, el APK, la base y nginx no cambian.
+
+- **Los clientes para el agente de WhatsApp** (`GET /api/agente/clientes?red=N`): cada contrato con sus teléfonos, su
+  estado, su caja y cómo está su ONT, para que el agente conteste con datos reales. Sin nombre, dirección, documento
+  ni serie. Solo lectura, y solo de las redes que ve el usuario. Sale de lo que traza ya lee de Wispro y de la OLT.
+
 ## 0.34.1 · 29/12/2026
 
 Cambian la API y la app. El APK, la base y nginx no cambian.
